@@ -15,6 +15,8 @@ final class XI_Inquiry_Source_V1 {
  const EMAIL_APPS = array('Gmail','Outlook','Yahoo Mail');
  const CHAT_APPS = array('WhatsApp','Telegram','微信','Messenger','Viber','LINE');
  const SOCIAL = array('Facebook','Meta','Instagram','TikTok','YouTube','LinkedIn','Snapchat','Pinterest','X');
+ // utm_medium of a link placed on the brand's own social profile (e.g. Huateng's Facebook page: utm_source=fb&utm_medium=bio) (beta.23).
+ const PROFILE_MEDIUMS = array('bio','link_in_bio','linkinbio','profile');
  static function scalar($v) { return is_scalar($v)?trim((string)$v):''; }
  static function query($url) {
   $u=parse_url(self::scalar($url));
@@ -29,6 +31,8 @@ final class XI_Inquiry_Source_V1 {
  static function app_package($ref) {
   return preg_match('#^android-app://([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)/?$#iD',self::scalar($ref),$m)?strtolower($m[1]):'';
  }
+ // A readable name for a known app package ('' when unknown); the Google app is written 谷歌.
+ static function app_name($pkg) { $n=self::APPS[$pkg]??''; return $n==='Google'?'谷歌':$n; }
  // The first page is a home page: "/" or a language home such as "/es/", "/es_ar/", "/pt-br/".
  static function is_home($landing) {
   $path=(string)parse_url(self::scalar($landing),PHP_URL_PATH);
@@ -122,7 +126,7 @@ final class XI_Inquiry_Source_V1 {
    // six accounts, checked 2026-11-23), so a Google referrer without them is a natural search visit.
    return $platform==='Google'?'Google 自然搜索'.$suffix:$platform.' 搜索（广告/自然未确定）'.$suffix;
   }
-  if(in_array($platform,self::SOCIAL,true)) return $platform.' 社媒（付费/自然未确定）'.$suffix;
+  if(in_array($platform,self::SOCIAL,true)) return $platform.(in_array($medium,self::PROFILE_MEDIUMS,true)?' 社媒（主页链接）':' 社媒（付费/自然未确定）').$suffix;
   if(!empty($q['fbclid'])) return 'Facebook / Instagram（付费/自然未确定）'.$suffix;
   if($medium==='email') return '邮件'.$suffix;
   if(!empty($q['utm_source'])) return '其他渠道：'.substr(preg_replace('/[\x00-\x1f\x7f<>]/','',$q['utm_source']),0,80).$suffix;

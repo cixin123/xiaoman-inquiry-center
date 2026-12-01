@@ -204,11 +204,14 @@ final class XI_Request_Attribution_V1 {
  static function note($a) {
   if(!is_array($a)) return '';
   $label=(string)($a['source_label']??''); $ref=(string)($a['referrer']??''); $path=(string)($a['landing_path']??'');
+  // Ad inquiries: the source column already says it all, even when the ad was clicked inside an app (beta.23).
+  if(preg_match('/^(?:Google Ads|Microsoft Ads)|广告/u',$label)) return '';
   $pkg=XI_Inquiry_Source_V1::app_package($ref); $declined=($a['consent_status']??'')!=='accepted';
+  $app=$pkg!==''?(XI_Inquiry_Source_V1::app_name($pkg)?:$pkg):'';
   if(($a['in_app']??'')!=='') return '在 '.$a['in_app'].' App 的内置浏览器里打开，没有来源网址';
   if(($a['first_touch_scope']??'')==='carried_entry_source')
-   return '访客拒绝 Cookie，来源由站内链接带过来：第一页'.($ref===''?'是直接打开的'.(array('home'=>'首页','inner'=>'内页')[$a['entry_page']??'']??''):($pkg!==''?'从安卓 App 打开（'.$pkg.'）':'来自 '.wp_parse_url($ref,PHP_URL_HOST)));
-  if($pkg!=='') return '从安卓 App 打开（'.$pkg.'）';
+   return '访客拒绝 Cookie，来源由站内链接带过来：第一页'.($ref===''?'是直接打开的'.(array('home'=>'首页','inner'=>'内页')[$a['entry_page']??'']??''):($pkg!==''?'从安卓 App 打开（'.$app.'）':'来自 '.wp_parse_url($ref,PHP_URL_HOST)));
+  if($pkg!=='') return '从安卓 App 打开（'.$app.'）';
   if($label===self::INTERNAL_UNKNOWN) {
    if(!$declined) return '同意了 Cookie，但浏览器里没有这次访问的记录';
    $age=isset($a['chain_age_min'])?'（约 '.round(((int)$a['chain_age_min'])/60,1).' 小时）':'';

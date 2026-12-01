@@ -105,7 +105,7 @@ check('no chain reason on other labels', !isset($a['chain_break']));
 $n = function ($a) { return XI_Request_Attribution_V1::note($a); };
 check('note: home direct', $n(array('source_label' => $S::DIRECT_HOME, 'landing_path' => '/', 'consent_status' => 'accepted')) === '这次访问的第一页是首页（/），浏览器没有提供来源网址');
 check('note: inner direct', $n(array('source_label' => $S::DIRECT_INNER, 'landing_path' => '/fr/product/x/', 'consent_status' => 'accepted')) === '这次访问的第一页是内页（/fr/product/x/），浏览器没有提供来源网址');
-check('note: Android app', $n(array('source_label' => '聊天（WhatsApp）', 'referrer' => 'android-app://com.whatsapp/')) === '从安卓 App 打开（com.whatsapp）');
+check('note: Android app (named since beta.23)', $n(array('source_label' => '聊天（WhatsApp）', 'referrer' => 'android-app://com.whatsapp/')) === '从安卓 App 打开（WhatsApp）');
 check('note: in-app browser', $n(array('source_label' => 'Facebook 社媒（付费/自然未确定）', 'in_app' => 'Facebook')) === '在 Facebook App 的内置浏览器里打开，没有来源网址');
 check('note: carried entry', $n(array('source_label' => 'Google 自然搜索', 'first_touch_scope' => 'carried_entry_source', 'referrer' => 'https://www.google.com/', 'consent_status' => 'rejected')) === '访客拒绝 Cookie，来源由站内链接带过来：第一页来自 www.google.com'
  && $n(array('source_label' => $S::DIRECT_INNER, 'first_touch_scope' => 'carried_entry_source', 'referrer' => '', 'consent_status' => 'rejected')) === '访客拒绝 Cookie，来源由站内链接带过来：第一页是直接打开的');

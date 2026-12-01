@@ -98,5 +98,23 @@ check('submission: same page, snapshot codes are used', ($a['campaign'] ?? '') =
 $q = $fragment($A::with_codes($A::parse($sub, '', 'rejected', 'server_submit_referrer'), $snap, 'rejected', array()));
 check('thank-you marker of a filled record carries the campaign but no click id', is_array($q) && ($q['campaign'] ?? '') === 'pmfk-el-eu' && !isset($q['gclid']) && !isset($q['gbraid']));
 
+// 4. Notes: none on ad inquiries; apps by name. Social profile links.
+$gapp = 'android-app://com.google.android.googlequicksearchbox/';
+check('no note on a Google Ads inquiry clicked in the Google app', $n(array('source_label' => 'Google Ads', 'referrer' => $gapp, 'consent_status' => 'accepted')) === '');
+check('no note on other ad labels', $n(array('source_label' => 'Facebook 广告', 'referrer' => 'android-app://com.facebook.katana/')) === '' && $n(array('source_label' => 'Microsoft Ads', 'referrer' => $gapp)) === ''
+ && $n(array('source_label' => '付费广告（平台未知）', 'referrer' => $gapp)) === '' && $n(array('source_label' => 'Google Ads（历史营销记录）', 'referrer' => $gapp)) === '');
+check('the Google app is named 谷歌', $n(array('source_label' => 'Google 自然搜索', 'referrer' => $gapp)) === '从安卓 App 打开（谷歌）');
+check('known apps by name, unknown by package', $n(array('source_label' => '聊天（WhatsApp）', 'referrer' => 'android-app://com.whatsapp/')) === '从安卓 App 打开（WhatsApp）'
+ && $n(array('source_label' => '其他 App：com.example.catalog', 'referrer' => 'android-app://com.example.catalog/')) === '从安卓 App 打开（com.example.catalog）');
+check('carried app entry by name', $n(array('source_label' => '邮件（Gmail）', 'first_touch_scope' => 'carried_entry_source', 'referrer' => 'android-app://com.google.android.gm/', 'consent_status' => 'rejected'))
+ === '访客拒绝 Cookie，来源由站内链接带过来：第一页从安卓 App 打开（Gmail）');
+check('direct and internal notes are unchanged', $n(array('source_label' => $S::DIRECT_HOME, 'landing_path' => '/', 'consent_status' => 'accepted')) === '这次访问的第一页是首页（/），浏览器没有提供来源网址');
+$lab = function ($landing, $ref = '') { return XI_Inquiry_Source_V1::label(array('R4' => $landing, 'R3' => $ref)); };
+check('Facebook page link (utm_medium=bio): 社媒（主页链接）', $lab($home . '?utm_source=fb&utm_medium=bio&utm_campaign=fb_01', 'https://facebook.com/') === 'Facebook 社媒（主页链接）'
+ && $lab($home . '?utm_source=instagram&utm_medium=link_in_bio') === 'Instagram 社媒（主页链接）' && $lab($home . '?utm_source=tiktok&utm_medium=profile') === 'TikTok 社媒（主页链接）');
+check('other social links keep their labels', $lab($home . '?utm_source=fb&utm_campaign=fb_01', 'https://facebook.com/') === 'Facebook 社媒（付费/自然未确定）'
+ && $lab($home . '?utm_source=fb&utm_medium=cpc') === 'Facebook 广告' && $lab($home, 'https://www.facebook.com/') === 'Facebook 社媒（付费/自然未确定）');
+check('a profile link still maps to the FB channel', strpos('Facebook 社媒（主页链接）', 'Facebook') === 0 && $A::platform_of('Facebook 社媒（主页链接）') === 'meta_unspecified');
+
 echo $failures ? "$failures failure(s)\n" : "all passed\n";
 exit($failures ? 1 : 0);
