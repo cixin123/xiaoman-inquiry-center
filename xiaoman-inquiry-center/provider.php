@@ -76,16 +76,11 @@ final class XI_Xiaoman_Queue_V1 {
   $cached=get_transient(self::TOKEN);
   if (is_string($cached) && $cached!=='') return $cached;
   if (!XI_Config::credential('id') || !XI_Config::credential('secret')) return new WP_Error('auth','API 凭证未配置');
-  // One shared token pushes leads and, since beta.24, reads customer tags (company scope). A client without the company
-  // scope falls back to lead only, so pushing leads never depends on it.
-  foreach(array('company lead','lead') as $scope) {
-   $r=wp_remote_post(self::API.'/v1/oauth2/access_token',array('timeout'=>15,'redirection'=>0,
-    'headers'=>array('Content-Type'=>'application/json','Accept'=>'application/json'),
-    'body'=>wp_json_encode(array('grant_type'=>'client_credentials','client_id'=>XI_Config::credential('id'),'client_secret'=>XI_Config::credential('secret'),'scope'=>$scope))));
-   if (is_wp_error($r)) return new WP_Error('auth','获取令牌时网络连接失败');
-   $http=(int)wp_remote_retrieve_response_code($r); $d=json_decode(wp_remote_retrieve_body($r),true);
-   if ($http===200 && !empty($d['access_token']) && is_string($d['access_token'])) break;
-  }
+  $r=wp_remote_post(self::API.'/v1/oauth2/access_token',array('timeout'=>15,'redirection'=>0,
+   'headers'=>array('Content-Type'=>'application/json','Accept'=>'application/json'),
+   'body'=>wp_json_encode(array('grant_type'=>'client_credentials','client_id'=>XI_Config::credential('id'),'client_secret'=>XI_Config::credential('secret'),'scope'=>'lead'))));
+  if (is_wp_error($r)) return new WP_Error('auth','获取令牌时网络连接失败');
+  $http=(int)wp_remote_retrieve_response_code($r); $d=json_decode(wp_remote_retrieve_body($r),true);
   if ($http!==200 || empty($d['access_token']) || !is_string($d['access_token'])) return new WP_Error('auth','获取令牌失败，HTTP '.$http);
   $token=$d['access_token']; $ttl=4*HOUR_IN_SECONDS;
   // OKKI validates the token; a 401 clears this cache before a bounded retry.
