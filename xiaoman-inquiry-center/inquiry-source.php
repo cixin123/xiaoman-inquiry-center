@@ -2,6 +2,19 @@
 // Source is an evidence-based label, separate from campaign and creative ID.
 if (!defined('ABSPATH')) return;
 final class XI_Inquiry_Source_V1 {
+ // No referrer at all: the visit's first page tells the likely case apart (beta.22). The old single label stays readable.
+ const DIRECT_HOME = '直接访问（多为输入网址或书签）';
+ const DIRECT_INNER = '来源未提供（多为 App 或邮件里的链接）';
+ const DIRECT_LEGACY = '直接访问 / 来源未提供';
+ // Android passes the app that opened the page as the referrer (android-app://<package>/); iOS does not.
+ const APPS = array('com.google.android.googlequicksearchbox'=>'Google','com.google.android.gm'=>'Gmail','com.microsoft.office.outlook'=>'Outlook',
+  'com.yahoo.mobile.client.android.mail'=>'Yahoo Mail','com.whatsapp'=>'WhatsApp','com.whatsapp.w4b'=>'WhatsApp','org.telegram.messenger'=>'Telegram',
+  'com.tencent.mm'=>'微信','com.facebook.orca'=>'Messenger','com.viber.voip'=>'Viber','jp.naver.line.android'=>'LINE',
+  'com.facebook.katana'=>'Facebook','com.facebook.lite'=>'Facebook','com.instagram.android'=>'Instagram','com.linkedin.android'=>'LinkedIn',
+  'com.google.android.youtube'=>'YouTube','com.zhiliaoapp.musically'=>'TikTok','com.ss.android.ugc.trill'=>'TikTok');
+ const EMAIL_APPS = array('Gmail','Outlook','Yahoo Mail');
+ const CHAT_APPS = array('WhatsApp','Telegram','微信','Messenger','Viber','LINE');
+ const SOCIAL = array('Facebook','Meta','Instagram','TikTok','YouTube','LinkedIn','Snapchat','Pinterest','X');
  static function scalar($v) { return is_scalar($v)?trim((string)$v):''; }
  static function query($url) {
   $u=parse_url(self::scalar($url));
@@ -12,14 +25,42 @@ final class XI_Inquiry_Source_V1 {
  }
  static function host($url) { return strtolower((string)parse_url(self::scalar($url),PHP_URL_HOST)); }
  static function domain($host,$domain) { return $host===$domain || substr($host,-strlen('.'.$domain))==='.'. $domain; }
+ // The Android app package of an android-app:// referrer, or ''.
+ static function app_package($ref) {
+  return preg_match('#^android-app://([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)/?$#iD',self::scalar($ref),$m)?strtolower($m[1]):'';
+ }
+ // The first page is a home page: "/" or a language home such as "/es/", "/es_ar/", "/pt-br/".
+ static function is_home($landing) {
+  $path=(string)parse_url(self::scalar($landing),PHP_URL_PATH);
+  return (bool)preg_match('#^/?(?:[a-z]{2}(?:[_-][a-z]{2,4})?/?)?$#iD',$path);
+ }
+ // In-app browsers name their app in the user agent even when there is no referrer. Google = the Google app (search / Discover).
+ static function app_from_ua($ua) {
+  $ua=self::scalar($ua); if($ua==='' || strlen($ua)>2000) return '';
+  foreach(array('#\bInstagram\b#'=>'Instagram','#FBAN/(?:MessengerForiOS|Orca)|\bOrca-Android\b#'=>'Messenger','#\b(?:FBAN|FBAV|FB_IAB|FBIOS)\b#'=>'Facebook',
+   '#\bLinkedInApp\b#'=>'LinkedIn','#\b(?:musical_ly|BytedanceWebview)\b|\btrill_\d#'=>'TikTok','#\bMicroMessenger\b#'=>'微信','#\bLine/\d#'=>'LINE',
+   '#\bSnapchat\b#'=>'Snapchat','#\bPinterest\b#'=>'Pinterest','#\bTwitter for\b|\bTwitterAndroid\b#'=>'X','#\bGSA/\d#'=>'Google') as $re=>$name)
+   if(preg_match($re,$ua)) return $name;
+  return '';
+ }
+ static function app_label($app) {
+  if($app==='Google') return 'Google 自然搜索';
+  if(in_array($app,self::CHAT_APPS,true)) return '聊天（'.$app.'）';
+  if(in_array($app,self::EMAIL_APPS,true)) return '邮件（'.$app.'）';
+  return in_array($app,self::SOCIAL,true)?$app.' 社媒（付费/自然未确定）':'';
+ }
  static function platform($source,$ref) {
   $s=strtolower(trim($source)); $h=self::host($ref);
   $map=array('google'=>'Google','google_ads'=>'Google','adwords'=>'Google','facebook'=>'Facebook','fb'=>'Facebook','meta'=>'Meta',
    'instagram'=>'Instagram','ig'=>'Instagram','tiktok'=>'TikTok','tik_tok'=>'TikTok','tk'=>'TikTok','chatgpt'=>'ChatGPT','chatgpt.com'=>'ChatGPT',
-   'openai'=>'ChatGPT','bing'=>'Bing','microsoft'=>'Bing','microsoft_ads'=>'Bing','baidu'=>'百度','duckduckgo'=>'DuckDuckGo','yahoo'=>'Yahoo');
+   'openai'=>'ChatGPT','bing'=>'Bing','microsoft'=>'Bing','microsoft_ads'=>'Bing','baidu'=>'百度','duckduckgo'=>'DuckDuckGo','yahoo'=>'Yahoo',
+   'linkedin'=>'LinkedIn','whatsapp'=>'WhatsApp');
   if(isset($map[$s])) return $map[$s];
+  if(($pkg=self::app_package($ref))!=='') return self::APPS[$pkg]??'';
   foreach(array('chatgpt.com'=>'ChatGPT','chat.openai.com'=>'ChatGPT','perplexity.ai'=>'Perplexity','gemini.google.com'=>'Gemini',
-   'copilot.microsoft.com'=>'Copilot','facebook.com'=>'Facebook','instagram.com'=>'Instagram','tiktok.com'=>'TikTok','youtube.com'=>'YouTube',
+   'copilot.microsoft.com'=>'Copilot','mail.google.com'=>'Gmail','mail.yahoo.com'=>'Yahoo Mail','outlook.live.com'=>'Outlook',
+   'outlook.office.com'=>'Outlook','outlook.office365.com'=>'Outlook','web.whatsapp.com'=>'WhatsApp','web.telegram.org'=>'Telegram',
+   'linkedin.com'=>'LinkedIn','lnkd.in'=>'LinkedIn','facebook.com'=>'Facebook','instagram.com'=>'Instagram','tiktok.com'=>'TikTok','youtube.com'=>'YouTube',
    'youtu.be'=>'YouTube','bing.com'=>'Bing','baidu.com'=>'百度','duckduckgo.com'=>'DuckDuckGo','yahoo.com'=>'Yahoo') as $domain=>$name) {
    if(self::domain($h,$domain)) return $name;
   }
@@ -56,7 +97,7 @@ final class XI_Inquiry_Source_V1 {
   $tiktok=!empty($q['ttclid']);
   $microsoft=!empty($q['msclkid']);
   if((int)$google+(int)$tiktok+(int)$microsoft+(int)!empty($q['fbclid'])>1
-   || ($google && in_array($platform,array('Facebook','Meta','Instagram','TikTok','Bing'),true))) return '未知（渠道标记冲突）';
+   || ($google && in_array($platform,array('Facebook','Meta','Instagram','TikTok','Bing','LinkedIn'),true))) return '未知（渠道标记冲突）';
   if($google) return 'Google Ads'.$suffix;
   if($tiktok) return 'TikTok 广告'.$suffix;
   if($microsoft) return 'Microsoft Ads'.$suffix;
@@ -73,19 +114,23 @@ final class XI_Inquiry_Source_V1 {
    && ($medium==='' || $paid) && empty($q['fbclid'])) return 'Google Ads'.$suffix;
   if($paid) return ($platform==='Google'?'Google Ads':($platform!==''?$platform.' 广告':'付费广告（平台未知）')).$suffix;
   if(in_array($platform,array('ChatGPT','Perplexity','Gemini','Copilot'),true)) return $platform.' 推荐'.$suffix;
+  if(in_array($platform,self::EMAIL_APPS,true)) return '邮件（'.$platform.'）'.$suffix;
+  if(in_array($platform,self::CHAT_APPS,true)) return '聊天（'.$platform.'）'.$suffix;
   if(in_array($platform,array('Google','Bing','百度','DuckDuckGo','Yahoo'),true)) {
    if($medium==='organic') return $platform.' SEO'.$suffix;
    // Every Google Ads click on these sites carries a click id or the campaign codes (auto-tagging and final URL suffixes on all
    // six accounts, checked 2026-11-23), so a Google referrer without them is a natural search visit.
    return $platform==='Google'?'Google 自然搜索'.$suffix:$platform.' 搜索（广告/自然未确定）'.$suffix;
   }
-  if(in_array($platform,array('Facebook','Meta','Instagram','TikTok','YouTube'),true)) return $platform.' 社媒（付费/自然未确定）'.$suffix;
+  if(in_array($platform,self::SOCIAL,true)) return $platform.' 社媒（付费/自然未确定）'.$suffix;
   if(!empty($q['fbclid'])) return 'Facebook / Instagram（付费/自然未确定）'.$suffix;
   if($medium==='email') return '邮件'.$suffix;
   if(!empty($q['utm_source'])) return '其他渠道：'.substr(preg_replace('/[\x00-\x1f\x7f<>]/','',$q['utm_source']),0,80).$suffix;
+  if(($pkg=self::app_package($ref))!=='') return '其他 App：'.$pkg.$suffix;
   if(self::host($ref) && !self::domain(self::host($ref),XI_HOST)) return '其他网站：'.self::host($ref).$suffix;
   if(self::scalar($values['A1']??'')!=='' || self::scalar($values['A5']??'')!=='') return '营销来源未确定'.$suffix;
-  return $landing!==''?'直接访问 / 来源未提供':'未知（未采集来源）';
+  if($landing==='') return '未知（未采集来源）';
+  return self::is_home($landing)?self::DIRECT_HOME:self::DIRECT_INNER;
  }
  static function fields($fields,$tracking=array(),$evidence=array(),$request_attribution=array()) {
   $values=array(); foreach($fields as $field) if(is_array($field)) $values[$field['id']??'']=$field['value']??'';

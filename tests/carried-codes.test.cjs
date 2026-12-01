@@ -118,7 +118,7 @@ test('without consent the entry page carries where the visit came from: an exter
  const e=page('','rejected');assert.equal(carriedFrom(press(e,'product')).get('src'),'direct','no referrer = opened directly');e.window.close();
  const f=page(adLanding,'rejected',{referrer:'https://www.google.com/'});const g=carriedFrom(press(f,'product'));
  assert.equal(g.get('src'),'https://www.google.com');assert.equal(g.get('campaign'),'sefk-ds-la03');assert.equal(g.has('gclid'),false);f.window.close();
- const h=page('','rejected',{referrer:'android-app://com.google.android.gm/'});assert.equal(carriedFrom(press(h,'product')).get('src'),'direct','an app referrer is no web source');h.window.close();
+ const h=page('','rejected',{referrer:'android-app://com.google.android.gm/'});assert.equal(carriedFrom(press(h,'product')).get('src'),'android-app://com.google.android.gm','an Android app is kept as that app (beta.22)');h.window.close();
 });
 test('a later page sends the carried entry source, keeps the chain going and stores nothing',()=>{
  const d=page(mark('src=https://www.google.com&t='+Date.now()),'rejected',inside);const p=packet(d);

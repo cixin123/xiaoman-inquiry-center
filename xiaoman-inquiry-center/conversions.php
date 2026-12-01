@@ -155,11 +155,12 @@ final class XI_Conversions {
   $q['t']=sprintf('%.0f',microtime(true)*1000);
   return '#xi='.rawurlencode(http_build_query($q,'','&',PHP_QUERY_RFC3986));
  }
- // The entry source this inquiry was labelled from: an external referrer's origin, 'direct' when the plugin itself
- // concluded "opened directly", '' when only "came from this site" is known.
+ // The entry source this inquiry was labelled from: an external referrer's origin, the Android app, 'direct' when the plugin
+ // itself concluded "no referrer", '' when only "came from this site" is known.
  static function entry_source($a){
   $ref=is_string($a['referrer']??null)?$a['referrer']:null;if($ref===null)return '';
-  if($ref==='')return ($a['source_label']??'')==='直接访问 / 来源未提供'?'direct':'';
+  if(($pkg=XI_Inquiry_Source_V1::app_package($ref))!=='')return 'android-app://'.$pkg;
+  if($ref==='')return in_array($a['source_label']??'',array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER,XI_Inquiry_Source_V1::DIRECT_LEGACY),true)?'direct':'';
   $u=parse_url($ref);$host=strtolower((string)($u['host']??''));$scheme=strtolower((string)($u['scheme']??''));
   if(!is_array($u)||!in_array($scheme,array('http','https'),true)||!preg_match('/^[a-z0-9.-]+$/D',$host)||isset($u['port'])||isset($u['user'])||isset($u['pass']))return '';
   return $host===XI_HOST||$host==='www.'.XI_HOST?'':$scheme.'://'.$host;

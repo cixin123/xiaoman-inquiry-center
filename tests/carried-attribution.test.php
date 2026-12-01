@@ -61,7 +61,7 @@ check('a carried Google entry on a later page is labelled Google 自然搜索', 
 check('the carried entry is marked, the entry origin is the referrer and the previous page is kept', ($h['first_touch_scope'] ?? '') === 'carried_entry_source' && ($h['referrer'] ?? '') === 'https://www.google.com/' && ($h['previous_page'] ?? '') === $prev && ($h['capture_basis'] ?? '') === 'current_page_fallback');
 check('consent and the submitted page stay as they were', ($h['consent_status'] ?? '') === 'rejected' && ($h['landing_path'] ?? '') === '/fr/product/30hp-304-compact-tractor/' && ($h['campaign'] ?? '') === '');
 $i = submit($page, $page, 'rejected', $prev, '');
-check('a carried "opened directly" entry is labelled direct', ($i['source_label'] ?? '') === '直接访问 / 来源未提供' && ($i['first_touch_scope'] ?? '') === 'carried_entry_source');
+check('a carried "opened directly" entry on an inner page is labelled 来源未提供 (beta.22)', ($i['source_label'] ?? '') === XI_Inquiry_Source_V1::DIRECT_INNER && ($i['first_touch_scope'] ?? '') === 'carried_entry_source');
 $j = submit($page, $page, 'unknown', $prev, 'https://chatgpt.com/');
 check('a carried ChatGPT entry is labelled ChatGPT 推荐 (banner never answered)', ($j['source_label'] ?? '') === 'ChatGPT 推荐');
 $bad = array();

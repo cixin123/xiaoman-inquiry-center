@@ -42,11 +42,19 @@
   // no web referrer (typed address, bookmark, app). '' for a page of this site.
   function sourceOf(ref, href) {
     if (!ref) return 'direct';
+    var app = appRef(ref); if (app) return app.slice(0, -1);
     if (internal(ref, href)) return '';
     try { var u = new URL(ref); return /^https?:$/.test(u.protocol) ? validSource(u.protocol + '//' + u.hostname, href) : 'direct'; } catch (_) { return ''; }
   }
+  // Android names the app that opened the page (android-app://<package>/); it is kept as that app, never as a web page.
+  function appRef(v) {
+    var m = /^android-app:\/\/([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)\/?$/i.exec(typeof v === 'string' ? v : '');
+    return m ? 'android-app://' + m[1].toLowerCase() + '/' : '';
+  }
+  function refUrl(v) { return url(v) || appRef(v); }
   function validSource(v, href) {
     if (v === 'direct') return v;
+    if (typeof v === 'string' && /^android-app:\/\/[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(v)) return v.toLowerCase();
     if (typeof v !== 'string' || v.length > 200 || !/^https?:\/\/[a-z0-9.-]+$/i.test(v) || internal(v + '/', href)) return '';
     return v.toLowerCase();
   }
@@ -88,7 +96,7 @@
       A7: pick(['ad_name','ad','utm_content','ad_id','creative_id','adid','creative','utm_creative'])
     };
   }
-  function entry(href, ref, now) { return { ref: internal(ref, href) ? '' : url(ref), landing: url(href, true), ad: ads(href, ref), at: now }; }
+  function entry(href, ref, now) { return { ref: internal(ref, href) ? '' : refUrl(ref), landing: url(href, true), ad: ads(href, ref), at: now }; }
   // Marketing retention is independent of the 30-minute visit boundary. Keep one
   // complete URL snapshot: never attach an old campaign to a newer click ID.
   function marketingRecord(value, now) {
@@ -158,7 +166,7 @@
   }
   function start(w) {
     if (!w || w.location.hostname !== CFG.host || /[?&](bricks|brickspreview)=/.test(w.location.search)) return;
-    var d = w.document, initialHref = w.location.href, initialRef = d.referrer;
+    var d = w.document, initialHref = w.location.href, initialRef = d.referrer, initialHash = w.location.hash;
     // A tagged page carries its own codes. An untagged page may receive codes from the previous page of this tab;
     // a page URL that already has campaign codes always wins, and the marker is removed from the address bar.
     var own = codes(new URL(initialHref).searchParams), landingHref = initialHref;
@@ -183,6 +191,23 @@
     }
     var nav = w.performance && typeof w.performance.getEntriesByType==='function' && w.performance.getEntriesByType('navigation')[0];
     var navigationType = nav ? nav.type : 'navigate';
+    // Opened from another page of this site without a usable marker: why (sent with the form when there is no consent; no personal data).
+    var chain = null;
+    if (!carried && internal(initialRef, initialHref)) {
+      chain = {reason: navigationType === 'reload' || navigationType === 'back_forward' ? navigationType : 'no_marker'};
+      if (initialHash.indexOf(MARK) === 0) {
+        chain.reason = 'broken';
+        try {
+          var markedAt = Number(new URLSearchParams(decodeURIComponent(initialHash.slice(MARK.length))).get('t')), openedAt = Date.now();
+          if (Number.isFinite(markedAt) && markedAt <= openedAt + 60000 && openedAt - markedAt >= CARRY_IDLE) { chain.reason = 'expired'; chain.age_min = Math.round((openedAt - markedAt) / 60000); }
+        } catch (_) {}
+      }
+    }
+    function chainInfo() {
+      if (chain) return chain;
+      if (carried && carried.from === 'hash' && carried.at && Date.now() - carried.at >= CARRY_IDLE) return {reason:'expired', age_min:Math.round((Date.now() - carried.at) / 60000)};
+      return null;
+    }
     var state = null, allowed = false, operational = null, pendingPopup = null, popupCTA = new WeakMap(), inlineCTA = new WeakMap();
     var consentStatus = 'consent_unavailable', storageFailed = false;
     function consent() {
@@ -257,16 +282,17 @@
     function fill(form, submitter) {
       set(form, 'H1', url(w.location.href));
       var values = {A1:'',A2:'',A3:'',A4:'',A5:'',A6:'',A7:'',R1:'',R2:'',R3:'',R4:'',R5:'',R6:''};
-      var diagnostic = {version:'1.0.7', status:consentStatus, basis:'none', storage:'not_used'}, source = null;
+      var diagnostic = {version:'1.0.8', status:consentStatus, basis:'none', storage:'not_used'}, source = null;
       // An in-memory snapshot of this page, not a cross-page tracking store.
       // Rejection clears retained history, not the URL already opened on this page.
       var here = landing();
-      var request = {landing_ad_url:url(onCurrentPath(here),true),referrer:url(initialRef),
+      var request = {landing_ad_url:url(onCurrentPath(here),true),referrer:refUrl(initialRef),
         consent_status:allowed?'accepted':(consentStatus==='consent_declined'?'rejected':'unknown')};
       if (here !== initialHref) diagnostic.carried = 'previous_page_codes';
       // Without consent: the entry source carried from an earlier page ('' = opened directly). Origin only.
       var entrySource = allowed ? '' : carriedSource();
       if (entrySource) { request.entry_referrer = entrySource === 'direct' ? '' : entrySource + '/'; diagnostic.carried_source = 'previous_page_source'; }
+      else if (!allowed) { var broke = chainInfo(); if (broke) request.chain = broke; }
       Object.assign(values,ads(here,initialRef));
       if (allowed && state) {
         var selected = marketing();

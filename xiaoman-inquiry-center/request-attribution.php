@@ -37,13 +37,28 @@ final class XI_Request_Attribution_V1 {
   $base=($internal?'https://'.self::HOST:$u['scheme'].'://'.strtolower($u['host'])).$path;
   return esc_url_raw($base.($q?'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986):''),array('http','https'));
  }
+ // A referrer: an external web page (no query) or the Android app that opened the page (android-app://<package>/).
+ static function safe_ref($ref) {
+  $v=self::safe_url($ref,false,false); if($v!=='') return $v;
+  $pkg=XI_Inquiry_Source_V1::app_package(is_string($ref)?$ref:''); return $pkg!==''?'android-app://'.$pkg.'/':'';
+ }
+ static function platform_of($label) {
+  $platforms=array('Google Ads'=>'google_ads','Google 广告'=>'google_ads','Facebook 广告'=>'meta_ads','Meta 广告'=>'meta_ads',
+   'Instagram 广告'=>'meta_ads','Microsoft Ads'=>'microsoft_ads','Bing 广告'=>'microsoft_ads','TikTok 广告'=>'tiktok_ads',
+   'Google SEO'=>'google_organic','Google 自然搜索'=>'google_organic','Google 搜索（广告/自然未确定）'=>'google_search',
+   'ChatGPT 推荐'=>'chatgpt','直接访问 / 来源未提供'=>'direct_or_unknown',XI_Inquiry_Source_V1::DIRECT_HOME=>'direct_or_unknown',
+   XI_Inquiry_Source_V1::DIRECT_INNER=>'direct_or_unknown','营销来源未确定'=>'unknown','未知（渠道标记冲突）'=>'conflict');
+  if(isset($platforms[$label])) return $platforms[$label];
+  foreach(array('邮件（'=>'email','聊天（'=>'chat','其他 App：'=>'app') as $prefix=>$p) if(strpos($label,$prefix)===0) return $p;
+  return strpos($label,'Facebook')===0||strpos($label,'Instagram')===0?'meta_unspecified':'other_or_unknown';
+ }
  static function pick($q,$keys) { foreach($keys as $k) if(($q[$k]??'')!=='') return $q[$k]; return ''; }
  static function consent($v) { return in_array($v,array('unknown','accepted','rejected'),true)?$v:'unknown'; }
  static function parse($url,$ref='',$consent='unknown',$basis='current_request') {
   $landing=self::safe_url($url); if($landing==='') return array();
   $q=XI_Inquiry_Source_V1::query($landing);
   $a=array('schema_version'=>1,'landing_url'=>$landing,'landing_ad_url'=>$landing,
-   'landing_path'=>wp_parse_url($landing,PHP_URL_PATH),'referrer'=>self::safe_url($ref,false,false));
+   'landing_path'=>wp_parse_url($landing,PHP_URL_PATH),'referrer'=>self::safe_ref($ref));
   foreach(self::KEYS as $k) $a[$k]=$q[$k]??'';
   // Google Ads click id / ValueTrack ID 本身不等于广告名称。
   // Named fields never borrow an ID. Ambiguous legacy campaign/adgroup/ad stay raw codes.
@@ -58,13 +73,8 @@ final class XI_Request_Attribution_V1 {
   $a['capture_basis']=in_array($basis,array('current_request','server_submit_referrer','current_page_fallback','consented_first_touch'),true)?$basis:'current_request';
   $a['first_touch_scope']=$basis==='consented_first_touch'?'consented_history':'current_page_only';
   $a['source_label']=XI_Inquiry_Source_V1::label(array('R4'=>$landing,'R3'=>$a['referrer']));
-  if($a['source_label']==='直接访问 / 来源未提供' && $q) $a['source_label']='营销来源未确定';
-  $label=$a['source_label'];
-  $platforms=array('Google Ads'=>'google_ads','Google 广告'=>'google_ads','Facebook 广告'=>'meta_ads','Meta 广告'=>'meta_ads',
-   'Instagram 广告'=>'meta_ads','Microsoft Ads'=>'microsoft_ads','Bing 广告'=>'microsoft_ads','TikTok 广告'=>'tiktok_ads',
-   'Google SEO'=>'google_organic','Google 自然搜索'=>'google_organic','Google 搜索（广告/自然未确定）'=>'google_search',
-   'ChatGPT 推荐'=>'chatgpt','直接访问 / 来源未提供'=>'direct_or_unknown','营销来源未确定'=>'unknown','未知（渠道标记冲突）'=>'conflict');
-  $a['source_platform']=$platforms[$label]??(strpos($label,'Facebook')===0||strpos($label,'Instagram')===0?'meta_unspecified':'other_or_unknown');
+  if(in_array($a['source_label'],array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER,XI_Inquiry_Source_V1::DIRECT_LEGACY),true) && $q) $a['source_label']='营销来源未确定';
+  $a['source_platform']=self::platform_of($a['source_label']);
   // Without a retained, consented visit we cannot prove that a clean internal page is Direct.
   if($a['source_platform']==='direct_or_unknown' && wp_parse_url($a['referrer'],PHP_URL_HOST)===self::HOST) {
    $a['source_platform']='unknown';$a['source_label']=self::INTERNAL_UNKNOWN;
@@ -96,6 +106,7 @@ final class XI_Request_Attribution_V1 {
  static function carried_entry($r) {
   if(!is_array($r) || !array_key_exists('entry_referrer',$r) || !is_string($r['entry_referrer'])) return null;
   $v=$r['entry_referrer']; if($v==='') return '';
+  if(preg_match('#^android-app://([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)/$#iD',$v,$m)) return 'android-app://'.strtolower($m[1]).'/';
   if(strlen($v)>210 || !preg_match('#^(https?)://([a-z0-9.-]+)/$#iD',$v,$m)) return null;
   $host=strtolower($m[2]);
   return $host===self::HOST || $host==='www.'.self::HOST ? null : strtolower($m[1]).'://'.$host.'/';
@@ -128,10 +139,41 @@ final class XI_Request_Attribution_V1 {
    $carried=$entry!==null?self::parse($client,$entry,$consent,'current_page_fallback'):array();
    if($carried) { $carried['first_touch_scope']='carried_entry_source'; $carried['previous_page']=(string)($a['referrer']??''); $a=$carried; }
   }
+  // Still the internal label without consent: why the source did not come along (sent by the page; no personal data).
+  if($consent!=='accepted' && $a && ($a['source_label']??'')===self::INTERNAL_UNKNOWN) {
+   $c=is_array($r['chain']??null)?$r['chain']:array();
+   $a['chain_break']=in_array($c['reason']??'',array('expired','reload','back_forward','no_marker','broken'),true)?$c['reason']:'unknown';
+   if($a['chain_break']==='expired' && is_numeric($c['age_min']??null)) $a['chain_age_min']=max(0,min(100000,(int)$c['age_min']));
+  }
+  // No referrer at all: an in-app browser still names its app (Facebook, Instagram, LinkedIn, TikTok, WeChat, the Google app ...).
+  $app=XI_Inquiry_Source_V1::app_from_ua(is_array($server)&&is_string($server['HTTP_USER_AGENT']??null)?$server['HTTP_USER_AGENT']:'');
+  if($app!=='' && $a && in_array($a['source_label']??'',array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER,self::INTERNAL_UNKNOWN),true)) {
+   $a['in_app']=$app; $a['source_label']=XI_Inquiry_Source_V1::app_label($app); $a['source_platform']=self::platform_of($a['source_label']);
+  }
   // An old client without a current-page packet keeps its original legacy handling unless
   // the submit HTTP Referer itself contains explicit marketing parameters.
   if(!$r && !$header_q) return array();
   self::debug($a); return $a;
+ }
+ // A plain explanation for the inquiry detail (来源说明), or '' when the label speaks for itself.
+ static function note($a) {
+  if(!is_array($a)) return '';
+  $label=(string)($a['source_label']??''); $ref=(string)($a['referrer']??''); $path=(string)($a['landing_path']??'');
+  $pkg=XI_Inquiry_Source_V1::app_package($ref); $declined=($a['consent_status']??'')!=='accepted';
+  if(($a['in_app']??'')!=='') return '在 '.$a['in_app'].' App 的内置浏览器里打开，没有来源网址';
+  if(($a['first_touch_scope']??'')==='carried_entry_source')
+   return '访客拒绝 Cookie，来源由站内链接带过来：第一页'.($ref===''?'是直接打开的':($pkg!==''?'从安卓 App 打开（'.$pkg.'）':'来自 '.wp_parse_url($ref,PHP_URL_HOST)));
+  if($pkg!=='') return '从安卓 App 打开（'.$pkg.'）';
+  if($label===self::INTERNAL_UNKNOWN) {
+   if(!$declined) return '同意了 Cookie，但浏览器里没有这次访问的记录';
+   $age=isset($a['chain_age_min'])?'（约 '.round(((int)$a['chain_age_min'])/60,1).' 小时）':'';
+   $why=array('expired'=>'上一页停留超过 2 小时'.$age,'reload'=>'刷新了页面','back_forward'=>'用后退 / 前进键回到这一页',
+    'no_marker'=>'上一页的链接没带标记（可能页面没加载完就点了、用了站内搜索，或中途直接输入网址）','broken'=>'链接里的标记损坏');
+   return '访客拒绝 Cookie，来源没带过来：'.($why[$a['chain_break']??'']??'原因未记录（页面是旧版脚本）');
+  }
+  if(in_array($label,array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER),true))
+   return '这次访问的第一页是'.($label===XI_Inquiry_Source_V1::DIRECT_HOME?'首页':'内页').'（'.($path!==''?$path:'/').'），浏览器没有提供来源网址';
+  return '';
  }
  static function legacy($a) {
   return array('A1'=>self::pick($a,array('campaign_name','campaign','campaign_id')),'A2'=>self::pick($a,array('keyword','kw')),

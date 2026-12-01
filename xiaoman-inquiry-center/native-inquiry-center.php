@@ -220,6 +220,8 @@ final class XI_Native_Inquiry_Center {
    $attribution['source_label']=$source;
    if(strpos($source,'Google Ads')===0) $attribution['source_platform']='google_ads';
   }
+  // 来源说明: why the label is what it is (direct split, app, carried source, or where the no-consent chain broke).
+  if(is_array($attribution) && empty($hd['A8']) && ($note=XI_Request_Attribution_V1::note($attribution))!=='') $hd['A9']=$note;
   self::$requests[self::context_key($form)]=array('schema'=>1,'uuid'=>wp_generate_uuid4(),'kind'=>$kind,
    'form_name'=>$settings['submissionFormName'],'form_id'=>$form->get_id(),'post_id'=>absint($form->get_post_id()),
    'submitted_at'=>gmdate('Y-m-d H:i:s'),'submitted_timezone'=>'UTC','site_timezone'=>wp_timezone_string(),
@@ -412,7 +414,7 @@ final class XI_Native_Inquiry_Center {
   return array('number'=>'询盘编号','date'=>'Date','country'=>'Country','F1'=>'Equipment','F2'=>'Model',
    'F3'=>'Full name','F4'=>'Last name','F5'=>'Email','F6'=>'WhatsApp','H3'=>'PC/Mobile','F9'=>'Message','customization_type'=>'Customization type',
    'H1'=>'询盘的页面','H2'=>'IP address','A1'=>'campaign','A2'=>'keyword','A3'=>'adgroup','A4'=>'device','A5'=>'gclid / fbclid','A6'=>'loc',
-   'source'=>'询盘来源','A7'=>'广告ID/名称','R1'=>'首次来源网站','R2'=>'首次进入页面','R3'=>'本次来源网站','R4'=>'本次进入页面','R5'=>'询盘前个页面','R6'=>'询盘按钮标识','A8'=>'首次广告进站');
+   'source'=>'询盘来源','A7'=>'广告ID/名称','R1'=>'首次来源网站','R2'=>'首次进入页面','R3'=>'本次来源网站','R4'=>'本次进入页面','R5'=>'询盘前个页面','R6'=>'询盘按钮标识','A8'=>'首次广告进站','A9'=>'来源说明');
  }
  static function display($row) {
   $r=self::record($row); if(!$r) return array();

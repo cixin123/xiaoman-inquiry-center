@@ -11,7 +11,7 @@ final class XI_Xiaoman_Queue_V1 {
    'R1'=>'首次来源网站','R2'=>'首次进入页面','R3'=>'本次来源网站','R4'=>'本次进入页面','R5'=>'询盘前个页面','R6'=>'询盘按钮标识');
  }
  static function metadata_url($value,$internal=false) {
-  return XI_Request_Attribution_V1::safe_url($value,$internal,$internal);
+  return $internal?XI_Request_Attribution_V1::safe_url($value,true,true):XI_Request_Attribution_V1::safe_ref($value);
  }
  static function request_metadata($request) {
   $request=is_array($request)?$request:array();
