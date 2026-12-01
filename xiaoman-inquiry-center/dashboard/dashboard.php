@@ -79,6 +79,8 @@ final class XI_Dashboard {
             $f[$key] = is_array($input[$key] ?? null) ? '' : self::value($input, $key);
         }
         foreach (array('source','campaign') as $key) { $list = self::values_of($input, $key); if ($list) { $f[$key] = $list; } }
+        // Xiaoman customer tags (beta.24): ticked tag names, or 未转客户 / 无标签.
+        $f['tag'] = self::values_of($input, 'tag');
         if ($f['xm'] !== 'none' && !isset(self::XM_GROUPS[$f['xm']])) { $f['xm'] = ''; }
         if (!in_array($f['status'], array('read','unread','spam'), true)) { $f['status'] = ''; }
         if (!in_array($f['kind'], array('quick','detail'), true)) { $f['kind'] = ''; }
@@ -120,6 +122,7 @@ final class XI_Dashboard {
         if ($f['device'] !== '') { $where .= $wpdb->prepare(' AND ' . self::field_sql('hd.H3') . '=%s', $f['device']); }
         if ($f['product'] !== '') { $where .= $wpdb->prepare(' AND ' . self::field_sql('values.F1') . '=%s', $f['product']); }
         if ($f['xm'] !== '') { $where .= self::xm_clause($f['xm']); }
+        if ($f['tag'] && class_exists('XI_Xiaoman_Tags_V1')) { $where .= XI_Xiaoman_Tags_V1::clause($f['tag'], $c::table()); }
         foreach (array('from'=>'>=', 'to'=>'<') as $key=>$operator) {
             if (!$f[$key]) { continue; }
             $date = new DateTimeImmutable($f[$key] . ' 00:00:00', wp_timezone());
@@ -145,6 +148,7 @@ final class XI_Dashboard {
         $out = array('source'=>array(), 'campaign'=>array(), 'product'=>array());
         foreach ((array)$rows as $r) { foreach (array('source','campaign','product') as $i=>$k) { $v = trim((string)($r[$i] ?? '')); if ($v !== '') { $out[$k][$v] = ($out[$k][$v] ?? 0) + 1; } } }
         foreach ($out as $k=>$list) { arsort($list); $out[$k] = array_slice($list, 0, 300, true); }
+        $out['tag'] = class_exists('XI_Xiaoman_Tags_V1') ? array_slice(XI_Xiaoman_Tags_V1::counts(), 0, 100, true) : array();
         set_transient('xi_dashboard_choices_v1', $out, 30 * MINUTE_IN_SECONDS);
         return $out;
     }
@@ -244,7 +248,7 @@ final class XI_Dashboard {
         echo '</div>';
         self::notices();
         $advanced = false;
-        foreach (array('from','to','country','campaign','keyword','adgroup','device','source','product','xm') as $key) { if ($f[$key] !== '' && $f[$key] !== array()) { $advanced = true; } }
+        foreach (array('from','to','country','campaign','keyword','adgroup','device','source','product','xm','tag') as $key) { if ($f[$key] !== '' && $f[$key] !== array()) { $advanced = true; } }
         echo '<form class="uid-filters" method="get"><input type="hidden" name="page" value="' . esc_attr($c::PAGE) . '"><input type="hidden" name="view" value="' . esc_attr($f['view']) . '"><div class="uid-filter-main">';
         self::select('kind','表单',array(''=>'全部表单','quick'=>'快速表单','detail'=>'详情页表单'),$f['kind']);
         self::select('status','阅读状态',array(''=>'全部','unread'=>'未读','read'=>'已读','spam'=>'垃圾询盘'),$f['status']);
@@ -265,9 +269,10 @@ final class XI_Dashboard {
         if ($f['product'] !== '' && !isset($products[$f['product']])) { $products[$f['product']] = $f['product']; }
         self::select('product','产品',$products,$f['product']);
         self::select('xm','小满同步',array(''=>'全部','success'=>'同步成功','uncertain'=>'结果不确定','failed'=>'失败 / 被拒','waiting'=>'等待同步','none'=>'未同步（如导入的老询盘）'),$f['xm']);
+        if (class_exists('XI_Xiaoman_Tags_V1')) { self::multi('tag','小满标签',$choices['tag'] ?? array(),$f['tag']); }
         self::input('keyword','关键词',$f['keyword']); self::input('adgroup','广告组',$f['adgroup']);
         self::select('device','设备',array(''=>'全部设备','PC'=>'PC','Mobile'=>'Mobile'),$f['device']);
-        echo '<p class="uid-filter-help">日期按网站时区筛选；来源、系列可勾选多项，括号里是条数（每 30 分钟更新）；国家、关键词、广告组为包含匹配。点击“搜索”应用所有条件。</p></div></form>';
+        echo '<p class="uid-filter-help">日期按网站时区筛选；来源、系列、小满标签可勾选多项，括号里是条数（每 30 分钟更新）；国家、关键词、广告组为包含匹配。小满标签由后台每 5 分钟读取一批（只读，不改小满）。点击“搜索”应用所有条件。</p></div></form>';
         if ($f['view'] === 'trash') { echo '<p class="uid-context">回收站中的询盘暂停同步；恢复后继续处理。网站永久删除不会删除小满已有线索。</p>'; }
         self::listing($f);
         echo '</div>';
@@ -315,6 +320,7 @@ final class XI_Dashboard {
             $number = $c::number($row['id']); $link = self::url(array('inquiry'=>$row['id']));
             echo '<tr class="uid-row-' . $state . '"><td><input type="checkbox" name="ids[]" value="' . (int)$row['id'] . '" aria-label="选择 ' . esc_attr($number) . '"></td><td><a class="uid-number" href="' . esc_url($link) . '">' . esc_html($number) . '</a>';
             self::sub($d['date'] ?? ''); self::sub($r['form_name'] ?? ''); self::sub($sync::status($row['id']));
+            if (class_exists('XI_Xiaoman_Tags_V1') && ($tag = XI_Xiaoman_Tags_V1::label($row['id'])) !== '') { echo '<div class="uid-sub uid-xm-tags">' . esc_html($tag) . '</div>'; }
             echo '<span class="uid-status uid-status-' . $state . '">' . esc_html(array('read'=>'已读','unread'=>'未读','spam'=>'垃圾询盘')[$state]) . '</span></td><td>' . esc_html(($d['country'] ?? '') ?: '未提供');
             self::sub($d['F1'] ?? ''); self::sub($d['F2'] ?? '');
             echo '</td><td>' . esc_html(trim(($d['F3'] ?? '') . ' ' . ($d['F4'] ?? '')) ?: '—') . '</td><td>' . esc_html(($d['F5'] ?? '') ?: '—'); self::sub($d['F6'] ?? '');
@@ -351,7 +357,14 @@ final class XI_Dashboard {
             if ($r['kind'] === 'quick' && in_array($key,array('F2','F4'),true)) { continue; }
             echo '<tr><th>' . esc_html($label) . '</th><td>' . esc_html(($d[$key] ?? '') ?: '—') . '</td></tr>';
         }
-        echo '<tr><th>小满同步</th><td>' . esc_html($s::status($id)) . '</td></tr></tbody></table><p>打开详情不自动改为已读；确认查看后点击“标为已读”。</p>';
+        echo '<tr><th>小满同步</th><td>' . esc_html($s::status($id)) . '</td></tr>';
+        if (class_exists('XI_Xiaoman_Tags_V1')) {
+            $label = XI_Xiaoman_Tags_V1::label($id);
+            echo '<tr><th>小满标签</th><td>' . esc_html($label !== '' ? $label : '—') . '<div class="uid-sub">' . esc_html(XI_Xiaoman_Tags_V1::checked_text($id)) . '</div>';
+            if (self::manage()) { echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="xi_tags_refresh"><input type="hidden" name="id" value="' . (int)$id . '">'; wp_nonce_field('xi_tags_refresh_' . (int)$id); echo '<button class="button">立即刷新小满标签</button></form>'; }
+            echo '</td></tr>';
+        }
+        echo '</tbody></table><p>打开详情不自动改为已读；确认查看后点击“标为已读”。</p>';
     }
     static function next_status($current, $action) {
         if (in_array($action,array('read','unread'),true) && $current === 'spam') { return null; }
@@ -399,13 +412,15 @@ final class XI_Dashboard {
         nocache_headers(); header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="' . sanitize_key($c::PAGE) . '-' . gmdate('Ymd-His') . '.csv"');
         $out = fopen('php://output','w'); fwrite($out,"\xEF\xBB\xBF");
-        $labels = $c::labels('detail'); fputcsv($out,array_merge(array('表单','阅读状态'),array_values($labels)),',','"',''); $last=0;
+        $labels = $c::labels('detail'); $tags = class_exists('XI_Xiaoman_Tags_V1');
+        fputcsv($out,array_merge(array('表单','阅读状态'),array_values($labels),$tags ? array('小满标签') : array()),',','"',''); $last=0;
         do {
             $rows = $wpdb->get_results($wpdb->prepare('SELECT * FROM ' . $c::table() . ' WHERE ' . $where . ' AND id>%d AND id<=%d ORDER BY id ASC LIMIT 200',$last,$max),ARRAY_A);
             foreach ($rows as $row) {
                 $r=$c::record($row); $d=$c::display($row);
                 $line=array($r['form_name'] ?? '',($row['status'] ?? '') === 'spam' ? '垃圾询盘' : ($c::unread($row) ? '未读' : '已读'));
                 foreach ($labels as $key=>$label) { $line[]=$d[$key] ?? ''; }
+                if ($tags) { $line[] = XI_Xiaoman_Tags_V1::label($row['id']); }
                 fputcsv($out,array_map(array($c,'csv_cell'),$line),',','"',''); $last=(int)$row['id'];
             }
         } while (count($rows) === 200);

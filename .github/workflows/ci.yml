@@ -27,6 +27,8 @@ jobs:
       - run: php -n tests/source-detail.test.php
       - run: php -n tests/entry-page-codes.test.php
       - run: php tests/dashboard-filters.test.php
+      - run: php tests/xiaoman-tags.test.php
+      - run: php -n tests/token-scope.test.php
       - run: php tests/required-compatibility.test.php
       - run: php tests/owner-protocol.test.php
       - run: php tests/repeat-contact.test.php
