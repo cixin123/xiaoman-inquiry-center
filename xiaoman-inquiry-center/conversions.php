@@ -6,6 +6,9 @@ final class XI_Conversions {
  const SCHEMA_OPTION='xi_conversion_receipt_schema_v1';
  const PROTOCOL='owned-v1';
  const MIGRATION_STATUS='xi_conversion_receipt_migration_v1';
+ // ads_state of an inquiry not sent to Google Ads because the same person's earlier one was, within REPEAT_HOURS (beta.23).
+ const REPEAT='repeat';
+ const REPEAT_HOURS=24;
  static $tickets=array();
  static $enqueued=false;
  static $owner_schema=null;
@@ -140,8 +143,25 @@ final class XI_Conversions {
  static function issue($id,$r){
   $c=self::config();if(!self::active()||$id<=absint($c['cutover_id'])||empty($r['uuid']))return '';
   if(isset(self::$tickets[$id]))return self::$tickets[$id];global $wpdb;$token=bin2hex(random_bytes(32));
-  $ok=$wpdb->insert(self::table(),array('submission_id'=>$id,'token_hash'=>hash('sha256',$token),'request_uuid'=>$r['uuid'],'form_kind'=>$r['kind'],'created_utc'=>gmdate('Y-m-d H:i:s'),'expires_utc'=>gmdate('Y-m-d H:i:s',time()+1800),'site_timezone'=>wp_timezone_string(),'is_test'=>!empty($r['is_test'])?1:0,'consent_at_submit'=>wp_json_encode(self::states($r['measurement_consent']??array()))));
+  $receipt=array('submission_id'=>$id,'token_hash'=>hash('sha256',$token),'request_uuid'=>$r['uuid'],'form_kind'=>$r['kind'],'created_utc'=>gmdate('Y-m-d H:i:s'),'expires_utc'=>gmdate('Y-m-d H:i:s',time()+1800),'site_timezone'=>wp_timezone_string(),'is_test'=>!empty($r['is_test'])?1:0,'consent_at_submit'=>wp_json_encode(self::states($r['measurement_consent']??array())));
+  // The same person again within 24 hours: Google Ads already counted the earlier inquiry, so this one is not sent there
+  // (user, 2026-12-01: "只记一次"). GA4 and everything else stay as they are.
+  try{if(empty($r['is_test'])&&self::repeat_contact($id,$r))$receipt['ads_state']=self::REPEAT;}catch(Throwable $e){/* never block the receipt */}
+  $ok=$wpdb->insert(self::table(),$receipt);
   if(!$ok)return '';return self::$tickets[$id]=$token;
+ }
+ // E-mail (Gmail dots ignored) and phone (last 9 digits) of an inquiry, only to recognise the same person; never stored or sent.
+ static function contact_keys($v){
+  $v=is_array($v)?$v:array();$keys=array();$email=self::email_hash($v['F5']??'');if($email!=='')$keys[]='e'.$email;
+  $digits=preg_replace('/\D+/','',(string)($v['F6']??''));if(strlen($digits)>=7)$keys[]='p'.substr($digits,-9);
+  return $keys;
+ }
+ // An earlier inquiry on this site by the same person within REPEAT_HOURS whose Google Ads conversion was already sent.
+ static function repeat_contact($id,$r){
+  $keys=self::contact_keys($r['values']??array());if(!$keys)return false;global $wpdb;
+  $earlier=$wpdb->get_col($wpdb->prepare('SELECT submission_id FROM '.self::table()." WHERE submission_id<%d AND is_test=0 AND ads_state IN ('claimed','callback') AND created_utc>=%s ORDER BY submission_id DESC LIMIT 200",$id,gmdate('Y-m-d H:i:s',time()-self::REPEAT_HOURS*3600)));
+  foreach((array)$earlier as $sid){$saved=XI_Native_Inquiry_Center::row($sid);if(!$saved)continue;$prev=XI_Native_Inquiry_Center::record($saved);if(array_intersect($keys,self::contact_keys($prev['values']??array())))return true;}
+  return false;
  }
  // Without consent the browser keeps nothing, so the campaign codes (never a click ID) and the visit's entry source
  // (an external site's origin, or 'direct') follow the redirect the way form-context.js carries them on links.
@@ -151,6 +171,8 @@ final class XI_Conversions {
   parse_str((string)parse_url($a['landing_url'],PHP_URL_QUERY),$q);
   foreach(array('gclid','fbclid','gbraid','wbraid','ttclid','dclid','msclkid') as $k)unset($q[$k]);
   $src=self::entry_source($a);if($src!=='')$q['src']=$src;
+  // Opened directly: whether that first page was a home page, as the label says (beta.23).
+  if($src==='direct'&&in_array($a['source_label']??'',array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER),true))$q['h']=$a['source_label']===XI_Inquiry_Source_V1::DIRECT_HOME?'1':'0';
   if(!$q)return '';
   $q['t']=sprintf('%.0f',microtime(true)*1000);
   return '#xi='.rawurlencode(http_build_query($q,'','&',PHP_QUERY_RFC3986));
@@ -198,6 +220,7 @@ final class XI_Conversions {
   if($mode==='invalid'||($mode==='purpose'&&($protocol!==self::PROTOCOL||!self::schema_ready()||!preg_match('/^GTM-[A-Z0-9]+$/D',$configuration['gtm_id']))))return new WP_Error('protocol','Configured purpose receipt protocol is unavailable');
   if($protocol!==''&&($protocol!==self::PROTOCOL||!self::schema_ready()))return new WP_Error('protocol','Owned receipt protocol is unavailable');
   if(!in_array($channel,array('ga4','ads'),true))return new WP_Error('channel','Invalid channel');$row=self::receipt($token,$number);if(!$row)return new WP_Error('receipt','Invalid or expired receipt');
+  if(($row[$channel.'_state']??'')===self::REPEAT)return array('dispatch'=>false,'reason'=>'repeat_contact');
   $c=self::config();$purpose=$channel==='ga4'?'analytics_storage':'ad_storage';$service=$channel==='ga4'?$c['analytics_service']:$c['ads_service'];$consent=self::states($consent);if($consent[$purpose]!=='granted'||!self::service_ready($service,$purpose))return new WP_Error('consent','Consent not granted or service not declared');
   $dest=$channel==='ga4'?$c['ga4_id']:$c['ads_id'].'/'.$c['ads_label'];
   if(($channel==='ga4'&&!preg_match('/^G-[A-Z0-9]+$/D',$dest))||($channel==='ads'&&!preg_match('#^AW-[0-9]+/[A-Za-z0-9_-]+$#D',$dest)))return new WP_Error('config','Destination missing');
@@ -291,6 +314,6 @@ final class XI_Conversions {
   foreach(array('gtm_id'=>'GTM 容器','ga4_id'=>'GA4 衡量 ID','ads_id'=>'Ads 转化 ID','ads_label'=>'表单转化标签','whatsapp_label'=>'WhatsApp 次要标签（可选）','email_label'=>'邮箱次要标签（可选）','analytics_service'=>'统计同意服务 Unique Name','ads_service'=>'广告存储同意服务 Unique Name','user_data_service'=>'已声明 ad_user_data 的同意服务 Unique Name') as $k=>$label)echo '<tr><th>'.esc_html($label).'</th><td><input class="regular-text" name="'.esc_attr($k).'" value="'.esc_attr($c[$k]).'"></td></tr>';
   $mode=self::purpose_mode_status();echo '<tr><th>Google purpose 双重同意</th><td><input type="hidden" name="purpose_mode_control_v1" value="1"><label><input type="checkbox" name="purpose_consent_enabled" value="1" '.checked($c['purpose_consent_enabled'],true,false).'>启用服务与实时 Google purpose 双重检查</label><p>仅在当前容器的受控实时 reader、区域默认状态、Always fire 关闭、CMP 声明与 owner schema 核验完成后启用。代码升级不迁移同意；已启用 purpose 的站点更新前必须显式保存本项。</p><p>模式配置：'.($mode['mode_configured']?'已显式保存':'缺少显式配置').'；当前模式：'.esc_html($mode['mode']).'。</p></td></tr>';
   echo '<tr><th>广告待发收据存储服务（可选）</th><td><input class="regular-text" name="pending_ads_storage_service" value="'.esc_attr($c['pending_ads_storage_service']).'"><p>先在该已发布的 ad_storage 服务登记 Session Storage xi_conversion_pending_v1、最长 30 分钟及撤回/到期清理规则，再填写 Unique Name。留空保持现有统计服务映射；仅同意广告而未同意统计时，不会擅自写入未声明存储。</p></td></tr>';
-  echo '<tr><th>感谢页语言路径</th><td><textarea name="thank_you_paths" rows="5" cols="65">'.esc_textarea(wp_json_encode((object)$c['thank_you_paths'],JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)).'</textarea><p>空对象使用 TranslatePress 实际语言路径。例：{"default":"/thank-you/","es":"/es/thank-you/"}。</p></td></tr></table><p><label><input type="checkbox" name="enabled" '.checked($c['enabled'],true,false).'>接管新询盘转化</label></p><p><label><input type="checkbox" name="enhanced" '.checked($c['enhanced'],true,false).'>增强型转化：已同意的邮箱和有效国际电话 SHA256</label></p>';submit_button('保存转化配置');echo '</form><p>站点：'.esc_html($c['site_host']).'；接管边界：'.absint($c['cutover_id']).'；网站时区：'.esc_html(wp_timezone_string()).'。发送记录使用 UTC，不补发历史询盘。</p><p>claimed 表示取得一次发送资格；callback 仅为标签回调，不代表 Google 入账。按编号对账，GA4 导入与 Ads 原生不可相加。</p></div>';
+  echo '<tr><th>感谢页语言路径</th><td><textarea name="thank_you_paths" rows="5" cols="65">'.esc_textarea(wp_json_encode((object)$c['thank_you_paths'],JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)).'</textarea><p>空对象使用 TranslatePress 实际语言路径。例：{"default":"/thank-you/","es":"/es/thank-you/"}。</p></td></tr></table><p><label><input type="checkbox" name="enabled" '.checked($c['enabled'],true,false).'>接管新询盘转化</label></p><p><label><input type="checkbox" name="enhanced" '.checked($c['enhanced'],true,false).'>增强型转化：已同意的邮箱和有效国际电话 SHA256</label></p>';submit_button('保存转化配置');echo '</form><p>站点：'.esc_html($c['site_host']).'；接管边界：'.absint($c['cutover_id']).'；网站时区：'.esc_html(wp_timezone_string()).'。发送记录使用 UTC，不补发历史询盘。</p><p>claimed 表示取得一次发送资格；callback 仅为标签回调，不代表 Google 入账。按编号对账，GA4 导入与 Ads 原生不可相加。同一邮箱或电话 24 小时内再次提交时不再发给 Google Ads（记为 repeat），GA4 照常。</p></div>';
  }
 }

@@ -12,9 +12,9 @@
   // A single plugin-owned packet replaces builder HD fields. Native Custom gates CRM.
   var FORM = 'form.brxe-form[data-xi-inquiry]';
   var KEYS = ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','utm_id','utm_adgroup','utm_device','utm_matchtype','utm_network','utm_creative','campaign','campaign_name','campaign_id','campaignid','adgroup','adgroup_name','adgroup_id','adgroupid','adset_name','adset_id','ad','ad_name','ad_id','creative_id','adid','creative','keyword','kw','device','loc','loc_physical_ms','gclid','fbclid','gbraid','wbraid','ttclid','dclid','msclkid','gad_source','gad_campaignid','matchtype','mt','network','placement','targetid','target_id'];
-  // Without consent only campaign-structure codes and the entry page's source (an external site's origin, or 'direct')
-  // may follow an internal link, in the URL fragment: never a click ID, a path or a query, nothing stored, and the
-  // fragment never reaches the server or the page cache.
+  // Without consent only campaign-structure codes and the entry page's source (an external site's origin, or 'direct'
+  // plus whether that page was a home page) may follow an internal link, in the URL fragment: never a click ID, a path
+  // or a query, nothing stored, and the fragment never reaches the server or the page cache.
   var CLICK_IDS = ['gclid','fbclid','gbraid','wbraid','ttclid','dclid','msclkid'];
   var CARRY = KEYS.filter(function (k) { return CLICK_IDS.indexOf(k) < 0; }), MARK = '#xi=';
   function text(v, n) { return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, n || 500) : ''; }
@@ -23,14 +23,17 @@
     CARRY.forEach(function (k) { var v = text(params.get(k), 200); if (v && !/[{}]|__[A-Z_]+__/.test(v)) out[k] = v; });
     return Object.keys(out).length ? out : null;
   }
-  // '#xi=' + encoded codes, the entry page's source and the click time; valid for two hours after that click.
+  // '#xi=' + encoded codes, the entry page's source (with h=1 / h=0 when it was opened directly: home page or not) and the
+  // click time; valid for two hours after that click.
   function carriedCodes(hash, now, href) {
     if (typeof hash !== 'string' || hash.indexOf(MARK) !== 0 || hash.length > 2000) return null;
     try {
       var q = new URLSearchParams(decodeURIComponent(hash.slice(MARK.length))), at = Number(q.get('t'));
       if (!Number.isFinite(at) || at > now + 60000 || now - at >= CARRY_IDLE) return null;
-      var found = codes(q), src = validSource(q.get('src'), href);
-      return found || src ? {codes:found || {}, src:src, at:at, from:'hash'} : null;
+      var found = codes(q), src = validSource(q.get('src'), href), h = q.get('h');
+      // Older markers (before beta.23) have no h: then it is unknown whether the first page was a home page.
+      var home = src === 'direct' && (h === '1' || h === '0') ? h === '1' : null;
+      return found || src ? {codes:found || {}, src:src, home:home, at:at, from:'hash'} : null;
     } catch (_) { return null; }
   }
   // The page this one was opened from, when it is on this site: covers a landing page left before its scripts ran.
@@ -52,15 +55,22 @@
     return m ? 'android-app://' + m[1].toLowerCase() + '/' : '';
   }
   function refUrl(v) { return url(v) || appRef(v); }
+  // Opened directly ('direct'): was that first page a home page, "/" or a language home such as "/es/", "/es_ar/", "/pt-br/"
+  // (the server's rule)? Only this yes / no rides along, never the path. null when the page was not opened directly.
+  function entryHome(src, href) {
+    if (src !== 'direct') return null;
+    try { return /^\/?(?:[a-z]{2}(?:[_-][a-z]{2,4})?\/?)?$/i.test(new URL(href).pathname); } catch (_) { return null; }
+  }
   function validSource(v, href) {
     if (v === 'direct') return v;
     if (typeof v === 'string' && /^android-app:\/\/[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(v)) return v.toLowerCase();
     if (typeof v !== 'string' || v.length > 200 || !/^https?:\/\/[a-z0-9.-]+$/i.test(v) || internal(v + '/', href)) return '';
     return v.toLowerCase();
   }
-  function carryHash(found, src, now) {
+  function carryHash(found, src, now, home) {
     var q = new URLSearchParams(); Object.keys(found).forEach(function (k) { q.set(k, found[k]); });
     if (src) q.set('src', src);
+    if (src === 'direct' && typeof home === 'boolean') q.set('h', home ? '1' : '0');
     q.set('t', String(now));
     return MARK + encodeURIComponent(q.toString());
   }
@@ -170,19 +180,22 @@
     // A tagged page carries its own codes. An untagged page may receive codes from the previous page of this tab;
     // a page URL that already has campaign codes always wins, and the marker is removed from the address bar.
     var own = codes(new URL(initialHref).searchParams), landingHref = initialHref;
-    var carried = own ? {codes:own, src:sourceOf(initialRef, initialHref), at:0, from:'own'} : null;
+    var ownSrc = own ? sourceOf(initialRef, initialHref) : '';
+    var carried = own ? {codes:own, src:ownSrc, home:entryHome(ownSrc, initialHref), at:0, from:'own'} : null;
     if (!own) {
       var arrived = Date.now(), fromRef = referrerCodes(initialRef, initialHref);
-      carried = carriedCodes(w.location.hash, arrived, initialHref) || (fromRef ? {codes:fromRef, src:'', at:arrived, from:'referrer'} : null);
+      carried = carriedCodes(w.location.hash, arrived, initialHref) || (fromRef ? {codes:fromRef, src:'', home:null, at:arrived, from:'referrer'} : null);
       // The first page of a visit carries only where it came from, so a later page can still name it without consent.
       // A stale or broken marker means the visitor came from inside this site: not an entry page.
-      if (!carried && !internal(initialRef, initialHref) && w.location.hash.indexOf(MARK) !== 0) { var entrySrc = sourceOf(initialRef, initialHref); if (entrySrc) carried = {codes:{}, src:entrySrc, at:0, from:'entry'}; }
+      if (!carried && !internal(initialRef, initialHref) && w.location.hash.indexOf(MARK) !== 0) { var entrySrc = sourceOf(initialRef, initialHref); if (entrySrc) carried = {codes:{}, src:entrySrc, home:entryHome(entrySrc, initialHref), at:0, from:'entry'}; }
       if (carried && Object.keys(carried.codes).length) landingHref = withCodes(initialHref, carried.codes);
     }
     if (w.location.hash.indexOf(MARK) === 0) { try { w.history.replaceState(w.history.state, '', w.location.pathname + w.location.search); } catch (_) {} }
     function landing() { return carried && carried.at && Date.now() - carried.at >= CARRY_IDLE ? initialHref : landingHref; }
     // The entry source carried from an earlier page of this visit ('direct' = that page had no referrer).
     function carriedSource() { return carried && carried.from === 'hash' && carried.src && !(carried.at && Date.now() - carried.at >= CARRY_IDLE) ? carried.src : ''; }
+    // Opened directly: whether that first page was a home page, when the marker says so (null on older markers).
+    function carriedHome() { return carriedSource() === 'direct' && typeof carried.home === 'boolean' ? carried.home : null; }
     // The referrer that stands for this visit's entry: the carried source when this page was opened from an earlier one.
     function entryRef() { var s = carriedSource(); return s ? (s === 'direct' ? '' : s + '/') : initialRef; }
     // Bricks AJAX pagination moves the address without a reload: the snapshot must name the page the form is really on.
@@ -291,7 +304,10 @@
       if (here !== initialHref) diagnostic.carried = 'previous_page_codes';
       // Without consent: the entry source carried from an earlier page ('' = opened directly). Origin only.
       var entrySource = allowed ? '' : carriedSource();
-      if (entrySource) { request.entry_referrer = entrySource === 'direct' ? '' : entrySource + '/'; diagnostic.carried_source = 'previous_page_source'; }
+      if (entrySource) {
+        request.entry_referrer = entrySource === 'direct' ? '' : entrySource + '/'; diagnostic.carried_source = 'previous_page_source';
+        var firstHome = carriedHome(); if (firstHome !== null) request.entry_page = firstHome ? 'home' : 'inner';
+      }
       else if (!allowed) { var broke = chainInfo(); if (broke) request.chain = broke; }
       Object.assign(values,ads(here,initialRef));
       if (allowed && state) {
@@ -364,7 +380,7 @@
         if (target.hash && target.hash.indexOf(MARK) !== 0) return;
         if (target.origin + target.pathname + target.search === here.origin + here.pathname + here.search) return;
         if (/^\/(wp-admin|wp-login\.php|wp-json)(\/|$)/.test(target.pathname) || /\.(pdf|zip|rar|jpe?g|png|gif|webp|svg|docx?|xlsx?|pptx?|mp4)$/i.test(target.pathname)) return;
-        target.hash = carryHash(carried.codes, carried.src, now);
+        target.hash = carryHash(carried.codes, carried.src, now, carried.home);
         a.setAttribute('href', target.href);
       } catch (_) {}
     }

@@ -9,6 +9,8 @@ final class XI_Request_Attribution_V1 {
   'campaign','campaignid','campaign_id','campaign_name','adgroup','adgroupid','adgroup_id','adgroup_name',
   'adset_name','adset_id','ad','creative','creative_id','adid','ad_id','ad_name',
   'keyword','kw','matchtype','mt','device','network','placement','targetid','target_id','loc','loc_physical_ms');
+ const CLICK_KEYS = array('gclid','gbraid','wbraid','dclid','fbclid','msclkid','ttclid');
+ const CAMPAIGN_KEYS = array('campaign','campaign_name','campaign_id','campaignid','utm_campaign','utm_id');
  static $initial = null;
  static function clean($v) {
   if(!is_string($v) || strlen($v)>2000) return '';
@@ -111,6 +113,10 @@ final class XI_Request_Attribution_V1 {
   $host=strtolower($m[2]);
   return $host===self::HOST || $host==='www.'.self::HOST ? null : strtolower($m[1]).'://'.$host.'/';
  }
+ // Opened directly: whether that first page was a home page ('home' / 'inner'), sent with the marker since beta.23; '' = unknown.
+ static function carried_entry_page($r) {
+  return is_array($r) && in_array($r['entry_page']??null,array('home','inner'),true)?$r['entry_page']:'';
+ }
  static function submission($request,$server) {
   $p=self::packet($request); $r=is_array($p['_request']??null)?$p['_request']:array();
   $tracking=is_array($p['_tracking']??null)?$p['_tracking']:array();
@@ -137,7 +143,15 @@ final class XI_Request_Attribution_V1 {
   if($consent!=='accepted' && $a && ($a['source_label']??'')===self::INTERNAL_UNKNOWN && $same_page && $client!=='') {
    $entry=self::carried_entry($r);
    $carried=$entry!==null?self::parse($client,$entry,$consent,'current_page_fallback'):array();
-   if($carried) { $carried['first_touch_scope']='carried_entry_source'; $carried['previous_page']=(string)($a['referrer']??''); $a=$carried; }
+   if($carried) {
+    $carried['first_touch_scope']='carried_entry_source'; $carried['previous_page']=(string)($a['referrer']??'');
+    // Opened directly: the first page (home or not, carried with the marker) decides 直接访问 vs 来源未提供, not this later page.
+    $page=$entry===''?self::carried_entry_page($r):'';
+    if($page!=='' && in_array($carried['source_label']??'',array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER),true)) {
+     $carried['entry_page']=$page; $carried['source_label']=$page==='home'?XI_Inquiry_Source_V1::DIRECT_HOME:XI_Inquiry_Source_V1::DIRECT_INNER;
+    }
+    $a=$carried;
+   }
   }
   // Still the internal label without consent: why the source did not come along (sent by the page; no personal data).
   if($consent!=='accepted' && $a && ($a['source_label']??'')===self::INTERNAL_UNKNOWN) {
@@ -150,10 +164,41 @@ final class XI_Request_Attribution_V1 {
   if($app!=='' && $a && in_array($a['source_label']??'',array(XI_Inquiry_Source_V1::DIRECT_HOME,XI_Inquiry_Source_V1::DIRECT_INNER,self::INTERNAL_UNKNOWN),true)) {
    $a['in_app']=$app; $a['source_label']=XI_Inquiry_Source_V1::app_label($app); $a['source_platform']=self::platform_of($a['source_label']);
   }
+  // The same click's campaign codes from this page's snapshot or the consented landing (beta.23).
+  if($a) $a=self::with_codes($a,$same_page?$client:'',$consent,$source);
   // An old client without a current-page packet keeps its original legacy handling unless
   // the submit HTTP Referer itself contains explicit marketing parameters.
   if(!$r && !$header_q) return array();
   self::debug($a); return $a;
+ }
+ // The submit page's address often keeps only the click id (Google's link decoration) while the same click's campaign codes
+ // are on this page's snapshot (carried from the landing page) or the consented landing: add them to the record. The label and
+ // all other evidence stay as they were; nothing is added when a click id differs or no click id is shared.
+ static function with_codes($a,$client,$consent,$source) {
+  if(!is_array($a) || !$a) return $a;
+  if(is_string($client) && $client!=='') $a=self::fill_codes($a,$client,'page_snapshot');
+  if($consent==='accepted' && is_array($source) && XI_Compatibility::history_valid($source)) $a=self::fill_codes($a,(string)($source['landing']??''),'consented_landing');
+  return $a;
+ }
+ static function fill_codes($a,$url,$from) {
+  $landing=is_string($a['landing_url']??null)?$a['landing_url']:''; $other=self::safe_url($url);
+  if($landing==='' || $other==='') return $a;
+  $have=XI_Inquiry_Source_V1::query($landing); $q=XI_Inquiry_Source_V1::query($other);
+  foreach(self::CAMPAIGN_KEYS as $k) if(($have[$k]??'')!=='') return $a;
+  $same=false;
+  foreach(self::CLICK_KEYS as $k) {
+   $x=(string)($have[$k]??''); $y=(string)($q[$k]??'');
+   if($x!=='' && $y!=='' && $x!==$y) return $a;
+   if($x!=='' && $x===$y) $same=true;
+  }
+  $add=array(); foreach(self::KEYS as $k) if(!in_array($k,self::CLICK_KEYS,true) && ($have[$k]??'')==='' && ($q[$k]??'')!=='') $add[$k]=$q[$k];
+  if(!$same || !array_intersect_key($add,array_flip(self::CAMPAIGN_KEYS))) return $a;
+  $merged=self::parse($landing.(strpos($landing,'?')===false?'?':'&').http_build_query($add,'','&',PHP_QUERY_RFC3986),
+   (string)($a['referrer']??''),(string)($a['consent_status']??'unknown'),(string)($a['capture_basis']??'current_request'));
+  if(!$merged) return $a;
+  foreach($a as $k=>$v) if(!array_key_exists($k,$merged) || in_array($k,array('referrer','consent_status','capture_basis','first_touch_scope','source_label','source_platform'),true)) $merged[$k]=$v;
+  $merged['codes_from']=$from;
+  return $merged;
  }
  // A plain explanation for the inquiry detail (来源说明), or '' when the label speaks for itself.
  static function note($a) {
@@ -162,7 +207,7 @@ final class XI_Request_Attribution_V1 {
   $pkg=XI_Inquiry_Source_V1::app_package($ref); $declined=($a['consent_status']??'')!=='accepted';
   if(($a['in_app']??'')!=='') return '在 '.$a['in_app'].' App 的内置浏览器里打开，没有来源网址';
   if(($a['first_touch_scope']??'')==='carried_entry_source')
-   return '访客拒绝 Cookie，来源由站内链接带过来：第一页'.($ref===''?'是直接打开的':($pkg!==''?'从安卓 App 打开（'.$pkg.'）':'来自 '.wp_parse_url($ref,PHP_URL_HOST)));
+   return '访客拒绝 Cookie，来源由站内链接带过来：第一页'.($ref===''?'是直接打开的'.(array('home'=>'首页','inner'=>'内页')[$a['entry_page']??'']??''):($pkg!==''?'从安卓 App 打开（'.$pkg.'）':'来自 '.wp_parse_url($ref,PHP_URL_HOST)));
   if($pkg!=='') return '从安卓 App 打开（'.$pkg.'）';
   if($label===self::INTERNAL_UNKNOWN) {
    if(!$declined) return '同意了 Cookie，但浏览器里没有这次访问的记录';

@@ -168,11 +168,13 @@ final class XI_Native_Inquiry_Center {
   $header=XI_Request_Attribution_V1::safe_url(wp_unslash($server['HTTP_REFERER']??''));
   $client=XI_Request_Attribution_V1::safe_url($current['landing_ad_url']??'');
   $same=$header==='' || ($client!=='' && wp_parse_url($header,PHP_URL_PATH)===wp_parse_url($client,PHP_URL_PATH));
-  // A new, explicitly tagged visit wins over an older, consented marketing record.
+  $consent=XI_Request_Attribution_V1::consent($current['consent_status']??''); $source=is_array($p['_source']??null)?$p['_source']:array();
+  // A new, explicitly tagged visit wins over an older, consented marketing record. When the address keeps only the click id,
+  // the same click's campaign codes come from this page's snapshot or the consented landing (beta.23).
   if($header!=='' && XI_Inquiry_Source_V1::query($header))
-   return XI_Request_Attribution_V1::parse($header,$same?($current['referrer']??''):'',$current['consent_status']??'unknown','server_submit_referrer');
+   return XI_Request_Attribution_V1::with_codes(XI_Request_Attribution_V1::parse($header,$same?($current['referrer']??''):'',$current['consent_status']??'unknown','server_submit_referrer'),$same?$client:'',$consent,$source);
   if($same && $client!=='' && XI_Inquiry_Source_V1::query($client))
-   return XI_Request_Attribution_V1::parse($client,$current['referrer']??'',$current['consent_status']??'unknown','current_page_fallback');
+   return XI_Request_Attribution_V1::with_codes(XI_Request_Attribution_V1::parse($client,$current['referrer']??'',$current['consent_status']??'unknown','current_page_fallback'),'',$consent,$source);
   return XI_Request_Attribution_V1::submission($request,$server);
  }
  static function validate($errors,$form) {

@@ -502,11 +502,11 @@ final class XI_Analysis_Query {
         $consent = is_string($row['consent_at_submit'] ?? null) && strlen($row['consent_at_submit']) <= 4096 ? json_decode($row['consent_at_submit'], true) : array();
         foreach (array('analytics_storage', 'ad_storage', 'ad_user_data', 'ad_personalization') as $key) { $out['consent_at_submit'][$key] = in_array($consent[$key] ?? '', array('granted', 'denied'), true) ? $consent[$key] : 'unknown'; }
         foreach (array('ga4', 'ads') as $channel) {
-            $state = in_array($row[$channel . '_state'] ?? '', array('pending', 'claimed', 'callback'), true) ? $row[$channel . '_state'] : 'unknown';
+            $state = in_array($row[$channel . '_state'] ?? '', array('pending', 'claimed', 'callback', 'repeat'), true) ? $row[$channel . '_state'] : 'unknown';
             $out['channels'][$channel] = array('local_state' => $state, 'actual_google_received' => 'unknown', 'actual_google_attributed' => 'unknown');
             foreach (array('claimed_utc', 'callback_utc') as $suffix) { $date = self::parse_date($row[$channel . '_' . $suffix] ?? null); $out['channels'][$channel][$suffix] = $date ? $date->format('Y-m-d\TH:i:s\Z') : null; }
         }
-        $out['meaning'] = 'Local pending/claim/callback bookkeeping does not prove Google receipt, reporting, attribution or consent at send time.';
+        $out['meaning'] = 'Local pending/claim/callback bookkeeping does not prove Google receipt, reporting, attribution or consent at send time. repeat = not sent to Google Ads because the same e-mail or phone already had one sent from this site in the previous 24 hours.';
         return $out;
     }
     public static function get_delivery_status($input) {

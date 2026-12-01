@@ -25,8 +25,10 @@ jobs:
       - run: php -n tests/carried-attribution.test.php
       - run: php -n tests/ad-return.test.php
       - run: php -n tests/source-detail.test.php
+      - run: php -n tests/entry-page-codes.test.php
       - run: php tests/required-compatibility.test.php
       - run: php tests/owner-protocol.test.php
+      - run: php tests/repeat-contact.test.php
       - run: php tests/schema-rolling.test.php
       - run: php tests/configuration-toggle.test.php
       - run: php tests/configuration-toggle.test.php missing-credentials
