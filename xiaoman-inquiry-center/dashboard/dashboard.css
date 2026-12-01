@@ -24,7 +24,8 @@ body:has(.uid-dashboard){background:#f5f7fb}.uid-inquiry-viewer #adminmenumain,.
 .uid-multi-search{width:100%;margin:0 0 6px}
 .uid-multi-option{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:4px;white-space:normal;cursor:pointer}
 .uid-multi-option:hover{background:#f0f6ff}
-.uid-multi-option span{flex:1;min-width:0;word-break:break-all}
-.uid-multi-option em{font-style:normal;color:#8490a3;font-size:12px}
+.uid-advanced .uid-multi-option input[type="checkbox"]{width:16px;min-width:16px;height:16px;flex:0 0 16px;margin:0}
+.uid-multi-option span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;word-break:normal;line-height:1.4}
+.uid-multi-option em{flex:0 0 auto;font-style:normal;color:#8490a3;font-size:12px}
 .uid-multi-option[hidden]{display:none}
 .uid-multi-empty{margin:6px 4px;color:#8490a3}
