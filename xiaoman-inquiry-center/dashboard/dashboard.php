@@ -62,11 +62,24 @@ final class XI_Dashboard {
     static function value($input, $key, $length = 200) {
         return isset($input[$key]) && is_scalar($input[$key]) ? mb_substr(sanitize_text_field((string)$input[$key]), 0, $length) : '';
     }
+    // Xiaoman sync states grouped for the filter (beta.23); 'none' = no sync task at all.
+    const XM_GROUPS = array('success'=>array('success'), 'uncertain'=>array('uncertain'), 'failed'=>array('failed','rejected','invalid'),
+        'waiting'=>array('queued','retry','authorizing','sending'));
+    // Several ticked values (source[] / campaign[]) match exactly; a single typed value keeps the old "contains" match.
+    static function values_of($input, $key) {
+        $raw = $input[$key] ?? array();
+        if (!is_array($raw)) { return array(); }
+        $out = array();
+        foreach ($raw as $v) { if (is_scalar($v)) { $v = mb_substr(sanitize_text_field((string)$v), 0, 200); if ($v !== '') { $out[] = $v; } } }
+        return array_slice(array_values(array_unique($out)), 0, 50);
+    }
     static function filters($input) {
         $f = array();
-        foreach (array('status','kind','s','view','from','to','country','campaign','keyword','adgroup','device','source') as $key) {
-            $f[$key] = self::value($input, $key);
+        foreach (array('status','kind','s','view','from','to','country','campaign','keyword','adgroup','device','source','product','xm') as $key) {
+            $f[$key] = is_array($input[$key] ?? null) ? '' : self::value($input, $key);
         }
+        foreach (array('source','campaign') as $key) { $list = self::values_of($input, $key); if ($list) { $f[$key] = $list; } }
+        if ($f['xm'] !== 'none' && !isset(self::XM_GROUPS[$f['xm']])) { $f['xm'] = ''; }
         if (!in_array($f['status'], array('read','unread','spam'), true)) { $f['status'] = ''; }
         if (!in_array($f['kind'], array('quick','detail'), true)) { $f['kind'] = ''; }
         $f['view'] = self::manage() && $f['view'] === 'trash' ? 'trash' : '';
@@ -105,6 +118,8 @@ final class XI_Dashboard {
             if ($f[$key] !== '') { $where .= $wpdb->prepare(' AND ' . self::field_sql($path) . ' LIKE %s', '%' . $wpdb->esc_like($f[$key]) . '%'); }
         }
         if ($f['device'] !== '') { $where .= $wpdb->prepare(' AND ' . self::field_sql('hd.H3') . '=%s', $f['device']); }
+        if ($f['product'] !== '') { $where .= $wpdb->prepare(' AND ' . self::field_sql('values.F1') . '=%s', $f['product']); }
+        if ($f['xm'] !== '') { $where .= self::xm_clause($f['xm']); }
         foreach (array('from'=>'>=', 'to'=>'<') as $key=>$operator) {
             if (!$f[$key]) { continue; }
             $date = new DateTimeImmutable($f[$key] . ' 00:00:00', wp_timezone());
@@ -113,10 +128,44 @@ final class XI_Dashboard {
         }
         return $where . self::attribution_clause($f);
     }
+    static function xm_clause($xm) {
+        global $wpdb; $c = self::$center;
+        $job = "xi_job.option_name=CONCAT('" . esc_sql(XI_QUEUE_PREFIX . 'job_v1_') . "', " . $c::table() . '.id)';
+        if ($xm === 'none') { return " AND NOT EXISTS (SELECT 1 FROM {$wpdb->options} xi_job WHERE $job)"; }
+        $likes = array();
+        foreach (self::XM_GROUPS[$xm] as $s) { $likes[] = $wpdb->prepare('xi_job.option_value LIKE %s', '%' . $wpdb->esc_like('s:6:"status";s:' . strlen($s) . ':"' . $s . '";') . '%'); }
+        return " AND EXISTS (SELECT 1 FROM {$wpdb->options} xi_job WHERE $job AND (" . implode(' OR ', $likes) . '))';
+    }
+    // Values to offer in the source / series / product lists, with counts (live inquiries outside the trash), cached 30 minutes.
+    static function choices() {
+        $hit = get_transient('xi_dashboard_choices_v1');
+        if (is_array($hit)) { return $hit; }
+        global $wpdb; $c = self::$center; $t = self::$trash;
+        $rows = $wpdb->get_results('SELECT ' . self::field_sql('source') . ' AS s, ' . self::field_sql('hd.A1') . ' AS a, ' . self::field_sql('values.F1') . ' AS p FROM ' . $c::table() . ' WHERE ' . $c::base_where() . $t::clause(false), ARRAY_N);
+        $out = array('source'=>array(), 'campaign'=>array(), 'product'=>array());
+        foreach ((array)$rows as $r) { foreach (array('source','campaign','product') as $i=>$k) { $v = trim((string)($r[$i] ?? '')); if ($v !== '') { $out[$k][$v] = ($out[$k][$v] ?? 0) + 1; } } }
+        foreach ($out as $k=>$list) { arsort($list); $out[$k] = array_slice($list, 0, 300, true); }
+        set_transient('xi_dashboard_choices_v1', $out, 30 * MINUTE_IN_SECONDS);
+        return $out;
+    }
+    // Quick date ranges in the site's time zone: label => [from, to].
+    static function ranges() {
+        $today = new DateTimeImmutable('today', wp_timezone()); $d = 'Y-m-d';
+        $first = $today->modify('first day of this month');
+        return array('今天'=>array($today->format($d), $today->format($d)), '昨天'=>array($today->modify('-1 day')->format($d), $today->modify('-1 day')->format($d)),
+            '近 7 天'=>array($today->modify('-6 days')->format($d), $today->format($d)), '近 30 天'=>array($today->modify('-29 days')->format($d), $today->format($d)),
+            '本月'=>array($first->format($d), $today->format($d)), '上月'=>array($first->modify('-1 month')->format($d), $first->modify('-1 day')->format($d)));
+    }
     static function attribution_clause($f) {
+        global $wpdb; $sql = '';
+        // Ticked values: exact match on what the list shows (source label / series code).
+        foreach (array('source'=>'source', 'campaign'=>'hd.A1') as $key=>$path) {
+            if (!is_array($f[$key])) { continue; }
+            $sql .= ' AND ' . self::field_sql($path) . ' IN (' . implode(',', array_map(static function($v) use ($wpdb) { return $wpdb->prepare('%s', $v); }, $f[$key])) . ')';
+            $f[$key] = '';
+        }
         $terms = array_filter(array_intersect_key($f,array_flip(array('campaign','keyword','adgroup','source'))), static function($v){ return $v !== ''; });
-        if (!$terms) { return ''; }
-        global $wpdb; $sql='';
+        if (!$terms) { return $sql; }
         $paths=array('campaign'=>array('hd.A1','attribution.campaign_name','attribution.campaign','attribution.campaign_id'), 'keyword'=>array('hd.A2','attribution.keyword'), 'adgroup'=>array('hd.A3','attribution.adgroup_name','attribution.adgroup','attribution.adgroup_id'), 'source'=>array('source','attribution.source_label'));
         foreach($terms as $field=>$term){$or=array();foreach($paths[$field] as $path)$or[]=$wpdb->prepare(self::field_sql($path).' LIKE %s','%'.$wpdb->esc_like($term).'%');$sql.=' AND ('.implode(' OR ',$or).')';}
         return $sql;
@@ -134,9 +183,27 @@ final class XI_Dashboard {
         }
         return $stats;
     }
-    static function url($args = array()) { $c = self::$center; return $c::url(array_filter($args, static function($v) { return $v !== ''; })); }
+    static function url($args = array()) { $c = self::$center; return $c::url(array_filter($args, static function($v) { return $v !== '' && $v !== array(); })); }
     static function icon($name) { return '<span class="dashicons dashicons-' . esc_attr($name) . '" aria-hidden="true"></span>'; }
-    static function hidden($f) { foreach ($f as $k=>$v) { echo '<input type="hidden" name="' . esc_attr($k) . '" value="' . esc_attr((string)$v) . '">'; } }
+    static function hidden($f) {
+        foreach ($f as $k=>$v) {
+            if (is_array($v)) { foreach ($v as $one) { echo '<input type="hidden" name="' . esc_attr($k) . '[]" value="' . esc_attr((string)$one) . '">'; } continue; }
+            echo '<input type="hidden" name="' . esc_attr($k) . '" value="' . esc_attr((string)$v) . '">';
+        }
+    }
+    // A dropdown of tickable values with counts; nothing ticked = all.
+    static function multi($key, $label, $counts, $selected) {
+        $selected = is_array($selected) ? $selected : array();
+        $summary = $selected ? (count($selected) === 1 ? $selected[0] : '已选 ' . count($selected) . ' 项') : '全部';
+        echo '<div class="uid-field uid-multi-field"><span>' . esc_html($label) . '</span><details class="uid-multi"><summary>' . esc_html($summary) . '</summary><div class="uid-multi-panel">';
+        echo '<input type="search" class="uid-multi-search" placeholder="输入几个字筛选列表" aria-label="' . esc_attr($label) . ' 列表搜索">';
+        foreach ($selected as $v) { if (!isset($counts[$v])) { $counts = array($v=>0) + $counts; } }
+        foreach ($counts as $value=>$n) {
+            echo '<label class="uid-multi-option"><input type="checkbox" name="' . esc_attr($key) . '[]" value="' . esc_attr((string)$value) . '" ' . checked(in_array((string)$value, $selected, true), true, false) . '><span>' . esc_html((string)$value) . '</span><em>' . (int)$n . '</em></label>';
+        }
+        if (!$counts) { echo '<p class="uid-multi-empty">暂无数据</p>'; }
+        echo '</div></details></div>';
+    }
     static function select($key, $label, $options, $selected) {
         echo '<label class="uid-field"><span>' . esc_html($label) . '</span><select name="' . esc_attr($key) . '">';
         foreach ($options as $value=>$text) { echo '<option value="' . esc_attr($value) . '" ' . selected($selected, $value, false) . '>' . esc_html($text) . '</option>'; }
@@ -177,17 +244,30 @@ final class XI_Dashboard {
         echo '</div>';
         self::notices();
         $advanced = false;
-        foreach (array('from','to','country','campaign','keyword','adgroup','device','source') as $key) { if ($f[$key] !== '') { $advanced = true; } }
+        foreach (array('from','to','country','campaign','keyword','adgroup','device','source','product','xm') as $key) { if ($f[$key] !== '' && $f[$key] !== array()) { $advanced = true; } }
         echo '<form class="uid-filters" method="get"><input type="hidden" name="page" value="' . esc_attr($c::PAGE) . '"><input type="hidden" name="view" value="' . esc_attr($f['view']) . '"><div class="uid-filter-main">';
         self::select('kind','表单',array(''=>'全部表单','quick'=>'快速表单','detail'=>'详情页表单'),$f['kind']);
         self::select('status','阅读状态',array(''=>'全部','unread'=>'未读','read'=>'已读','spam'=>'垃圾询盘'),$f['status']);
         echo '<label class="uid-search">' . self::icon('search') . '<span class="screen-reader-text">搜索询盘</span><input type="search" name="s" value="' . esc_attr($f['s']) . '" placeholder="编号 / 姓名 / 邮箱 / 广告 / 关键词"></label><button class="button button-primary uid-search-button">搜索</button><button class="button uid-outline uid-advanced-toggle" type="button" aria-controls="uid-advanced" aria-expanded="' . ($advanced ? 'true' : 'false') . '">' . self::icon('filter') . '高级筛选</button><a class="button uid-reset" href="' . esc_url(self::url()) . '">' . self::icon('image-rotate') . '重置</a></div>';
         echo '<div class="uid-advanced" id="uid-advanced"' . ($advanced ? '' : ' hidden') . '>';
+        echo '<div class="uid-ranges" role="group" aria-label="快捷日期">';
+        foreach (self::ranges() as $label=>$range) {
+            $on = $f['from'] === $range[0] && $f['to'] === $range[1];
+            echo '<a class="button' . ($on ? ' is-active' : '') . '" href="' . esc_url(self::url(array_merge($f, array('from'=>$range[0], 'to'=>$range[1], 'paged'=>'')))) . '"' . ($on ? ' aria-current="true"' : '') . '>' . esc_html($label) . '</a>';
+        }
+        echo '</div>';
         self::input('from','开始日期',$f['from'],'date'); self::input('to','结束日期',$f['to'],'date');
-        self::input('country','国家',$f['country'],'text','输入国家名称'); self::input('source','询盘来源',$f['source'],'text','例如 Google Ads');
-        self::input('campaign','广告系列',$f['campaign']); self::input('keyword','关键词',$f['keyword']); self::input('adgroup','广告组',$f['adgroup']);
+        $choices = self::choices();
+        self::input('country','国家',$f['country'],'text','输入国家名称');
+        if (is_array($f['source']) || $f['source'] === '') { self::multi('source','询盘来源',$choices['source'],$f['source']); } else { self::input('source','询盘来源',$f['source'],'text'); }
+        if (is_array($f['campaign']) || $f['campaign'] === '') { self::multi('campaign','广告系列',$choices['campaign'],$f['campaign']); } else { self::input('campaign','广告系列',$f['campaign']); }
+        $products = array(''=>'全部产品'); foreach ($choices['product'] as $p=>$n) { $products[$p] = $p . '（' . (int)$n . '）'; }
+        if ($f['product'] !== '' && !isset($products[$f['product']])) { $products[$f['product']] = $f['product']; }
+        self::select('product','产品',$products,$f['product']);
+        self::select('xm','小满同步',array(''=>'全部','success'=>'同步成功','uncertain'=>'结果不确定','failed'=>'失败 / 被拒','waiting'=>'等待同步','none'=>'未同步（如导入的老询盘）'),$f['xm']);
+        self::input('keyword','关键词',$f['keyword']); self::input('adgroup','广告组',$f['adgroup']);
         self::select('device','设备',array(''=>'全部设备','PC'=>'PC','Mobile'=>'Mobile'),$f['device']);
-        echo '<p class="uid-filter-help">日期按网站时区筛选；文本条件为包含匹配。点击“搜索”应用所有条件。</p></div></form>';
+        echo '<p class="uid-filter-help">日期按网站时区筛选；来源、系列可勾选多项，括号里是条数（每 30 分钟更新）；国家、关键词、广告组为包含匹配。点击“搜索”应用所有条件。</p></div></form>';
         if ($f['view'] === 'trash') { echo '<p class="uid-context">回收站中的询盘暂停同步；恢复后继续处理。网站永久删除不会删除小满已有线索。</p>'; }
         self::listing($f);
         echo '</div>';

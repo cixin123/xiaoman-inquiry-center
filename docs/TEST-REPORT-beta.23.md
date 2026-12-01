@@ -12,6 +12,7 @@
 
 4. 在安卓谷歌 App 里点的广告（FW-N5914、HJ-N7776），来源说明写成“从安卓 App 打开（com.google.android.googlequicksearchbox）”：广告询盘不该有来源说明，而且应写 App 名字。
 5. 华腾 Facebook 主页简介里的链接（`utm_source=fb&utm_medium=bio&utm_campaign=fb_01`，HT-N13340、HT-N13344）记成“Facebook 社媒（付费/自然未确定）”，看不出是主页来的。
+6. 询盘中心筛选（用户：“现在的功能不太好用”，选了快捷日期、来源和系列下拉、产品和小满状态筛选）。
 
 ## 变更
 
@@ -30,6 +31,7 @@
 - `analysis-query.php`：发送状态多一种 `repeat`，并写明含义。
 - `request-attribution.php` 的 `note()`：广告询盘（Google Ads、Microsoft Ads、各种“…广告”）不写来源说明；安卓 App 写名字（谷歌、WhatsApp、Gmail…），认不出的才写包名。
 - `inquiry-source.php`：社媒链接的 `utm_medium` 是 bio / link_in_bio / linkinbio / profile 时记“<平台> 社媒（主页链接）”，例如“Facebook 社媒（主页链接）”；小满来源仍按 Facebook / Instagram / TikTok 走 FB / INS / TK。
+- `dashboard/`：询盘中心高级筛选加快捷日期（今天、昨天、近 7 天、近 30 天、本月、上月）；询盘来源、广告系列改成可勾选多项的下拉（带条数、可输入几个字缩小列表，按所选值精确匹配；旧的手打链接仍按包含匹配）；新增产品下拉和小满同步状态（成功 / 结果不确定 / 失败或被拒 / 等待 / 未同步）。下拉里的值和条数每 30 分钟统计一次（华腾 1.3 万条约 2 秒），平时打开页面不重算。
 - 已有询盘和回执不改。版本 `2.0.0-beta.23`。
 
 ## 测试
@@ -37,5 +39,6 @@
 - 新增 `tests/entry-page-codes.test.php` 40 项（其中 9 项是第 4、5 条：广告询盘无来源说明、App 名字、主页链接标签和小满渠道）：第一页首页 / 内页决定标签、来源说明、旧标记退回 beta.22 的做法、非法值忽略、网站来源和广告代码优先、App 内置浏览器优先、同意 Cookie 不用标记、感谢页标记 `h`；补系列代码：同一页快照、同意 Cookie 的落地页、点击编号不同或没有共同编号不补、已有系列不改、无同意 / 过期 / 站外地址不用、其他字段保留、感谢页标记带系列不带点击编号。
 - 新增 `tests/repeat-contact.test.php` 18 项（内存 SQLite）：同邮箱 / 同电话不同写法 / Gmail 点号记 repeat；他人、未发出的、超过 24 小时的、测试询盘不算；23 小时内、正在发送（claimed）的算；repeat 不发 Ads、GA4 照常；回执表不含邮箱电话。
 - 新增 `tests/entry-page.test.cjs` 6 项：首页 / 语言首页 / 内页的 `h`、标记里只有 src、h、t；后面页面随表单发送并继续携带；旧标记和非法值不发不补；网站和 App 来源不带；广告落地页带代码和 `h`、不带点击编号；同意 Cookie 不发；标记过期一并失效。
+- 新增 `tests/dashboard-filters.test.php` 19 项：勾选值清洗去重、来源和系列精确匹配、产品、小满状态三类条件、旧链接包含匹配、快捷日期、隐藏字段和链接、下拉条数和缓存。小满状态条件在方威真实数据上只读核对：结果不确定 1 条（FW-N5872），0.24 秒。
 - `source-detail.test.php`：安卓 App 来源说明改为 App 名字。
 - 其余 PHP 测试、五站兼容测试通过，前端 163 项全部通过；`build-release.test.php` 仅最后一项“临时夹具完全删除”在 Windows 失败（与前几版相同）。

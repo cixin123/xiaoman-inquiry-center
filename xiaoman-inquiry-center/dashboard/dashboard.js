@@ -28,6 +28,23 @@
         toggle.setAttribute('aria-expanded', String(!expanded));
         panel.hidden = expanded;
     });
+    // Tickable lists: type to narrow the list, summary shows what is ticked, close other open lists.
+    root.querySelectorAll('.uid-multi').forEach(function (box) {
+        const summary = box.querySelector('summary');
+        const boxes = Array.from(box.querySelectorAll('input[type="checkbox"]'));
+        function label() {
+            const on = boxes.filter(b => b.checked);
+            summary.textContent = !on.length ? '全部' : (on.length === 1 ? on[0].value : '已选 ' + on.length + ' 项');
+        }
+        boxes.forEach(b => b.addEventListener('change', label));
+        const search = box.querySelector('.uid-multi-search');
+        if (search) search.addEventListener('input', function () {
+            const q = search.value.trim().toLowerCase();
+            box.querySelectorAll('.uid-multi-option').forEach(function (row) { row.hidden = q !== '' && row.textContent.toLowerCase().indexOf(q) === -1; });
+        });
+        box.addEventListener('toggle', function () { if (box.open) root.querySelectorAll('.uid-multi[open]').forEach(other => { if (other !== box) other.open = false; }); });
+    });
+    document.addEventListener('click', function (event) { root.querySelectorAll('.uid-multi[open]').forEach(box => { if (!box.contains(event.target)) box.open = false; }); });
     const bulk = root.querySelector('.uid-bulk');
     if (!bulk) return;
     const all = bulk.querySelector('.uid-select-all');
