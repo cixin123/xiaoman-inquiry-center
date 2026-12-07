@@ -32,11 +32,10 @@ final class XIFR_Conditional_Required {
   );
  }
 
- /** Whole-message replies that say nothing about the need (compared after removing digits and symbols, lowercase). */
+ /** Whole-message replies that say nothing about the need (compared after removing digits and symbols, lowercase).
+  *  Price/quote words (price, precio, devis, цена …) are intentionally NOT here: the user wants those buyers. */
  static function default_junk_words() {
   return array('ok','okay','hi','hello','hey','hallo','hola','ola','olá','oi','bonjour','salut','ciao','merhaba','привет','здравствуйте','مرحبا','你好',
-   'price','prices','price please','send price','precio','precios','preco','preço','precos','preços','prix','prezzo','prezzi','цена','fiyat','سعر','السعر','cena','报价','价格','询价',
-   'quote','quotation','cotizacion','cotización','cotizar','orcamento','orçamento','devis',
    'info','information','more info','informacion','información','informação','details','detalles',
    'yes','yes please','no','si','sí','thanks','thank you','gracias','obrigado','merci','grazie',
    'test','testing','interested','interesado','interesada','need','want','buy','good','nice','fine','catalog','catalogue','catalogo','catálogo','lol','nose','no se','abc','asd','了解');
@@ -77,9 +76,12 @@ final class XIFR_Conditional_Required {
   if ($message === '') return 'empty';
   $words = self::norm_words($message);
   $junk = array_map(array(__CLASS__, 'norm_words'), (array) $options['junk_words']);
-  if ($words !== '' && (in_array($words, $junk, true) || preg_match('/^(o+k+a*y*|k+|h+i+|j+a+(j+a+)+|lo+l|x+d+)$/u', $words))) return 'junk';
+  if ($words !== '' && (in_array($words, $junk, true) || preg_match('/^(o+k+a*y*|h+i+|j+a+(j+a+)+|lo+l|x+d+)$/u', $words))) return 'junk';
   $letters = (int) preg_match_all('/\p{L}/u', $message);
   $digits = (int) preg_match_all('/\p{N}/u', $message);
+  // Short but real: an amount with a currency sign ("3000 €", "$50") or a number with a unit ("1t", "6 t", "60k", "1pcs").
+  if ($digits && preg_match('/\p{Sc}/u', $message)) return '';
+  if (preg_match('/^\d[\d.,]*\s*(t|tn|ton|tons|k|kg|pc|pcs|m)\.?$/iu', $message)) return '';
   $cjk = (int) preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $message);
   if ($letters + $digits + $cjk < max(1, (int) $options['quality_min'])) return 'short';
   if ($letters === 0) return 'digits';

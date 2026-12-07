@@ -8,7 +8,7 @@
   var qualityMin = Math.max(1, parseInt(config.qualityMin || 3, 10));
   var junkWords = Array.isArray(config.junkWords) ? config.junkWords.map(String) : [];
   var qualityMessages = config.qualityMessages || {};
-  var JUNK_RE = /^(o+k+a*y*|k+|h+i+|j+a+(j+a+)+|lo+l|x+d+)$/u;
+  var JUNK_RE = /^(o+k+a*y*|h+i+|j+a+(j+a+)+|lo+l|x+d+)$/u;
 
   // Same rule as XIFR_Conditional_Required::quality_problem().
   function normWords(value) { return String(value || '').trim().toLowerCase().replace(/[^\p{L}\s]+/gu, ' ').replace(/\s+/gu, ' ').trim(); }
@@ -19,6 +19,8 @@
     var words = normWords(message);
     if (words && (junkWords.indexOf(words) !== -1 || JUNK_RE.test(words))) return 'junk';
     var letters = count(/\p{L}/gu, message), digits = count(/\p{N}/gu, message);
+    if (digits && /\p{Sc}/u.test(message)) return '';
+    if (/^\d[\d.,]*\s*(t|tn|ton|tons|k|kg|pc|pcs|m)\.?$/iu.test(message)) return '';
     var cjk = count(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, message);
     if (letters + digits + cjk < qualityMin) return 'short';
     if (!letters) return 'digits';
