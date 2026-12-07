@@ -31,7 +31,7 @@
   }
   function qualityMessage() {
     var lang = String(document.documentElement.lang || 'en').slice(0, 2).toLowerCase();
-    return qualityMessages[lang] || qualityMessages.en || 'Please tell us the model, quantity or application you need.';
+    return qualityMessages[lang] || qualityMessages.en || 'Your message is too short. Please tell us what you need, e.g. the model, specifications and quantity.';
   }
   function checkQuality(form, target) {
     if (form.getAttribute('data-xifr-quality') !== '1' || !target.setCustomValidity) return true;

@@ -44,22 +44,22 @@ final class XIFR_Conditional_Required {
  /** Localised prompt shown when the message is empty or says nothing; keyed by language prefix. */
  static function quality_messages() {
   return array(
-   'en' => 'Please tell us the model, quantity or application you need.',
-   'es' => 'Indíquenos el modelo, la cantidad o el uso que necesita.',
-   'pt' => 'Informe o modelo, a quantidade ou a aplicação de que precisa.',
-   'fr' => 'Merci d’indiquer le modèle, la quantité ou l’usage souhaité.',
-   'it' => 'Indichi il modello, la quantità o l’utilizzo di cui ha bisogno.',
-   'de' => 'Bitte nennen Sie Modell, Menge oder Einsatzzweck.',
-   'nl' => 'Vermeld het model, het aantal of de toepassing die u nodig heeft.',
-   'ru' => 'Укажите, пожалуйста, модель, количество или назначение техники.',
-   'ar' => 'يرجى كتابة الطراز أو الكمية أو الاستخدام المطلوب.',
-   'tr' => 'Lütfen ihtiyacınız olan modeli, adedi veya kullanım alanını yazın.',
-   'sv' => 'Ange modell, antal eller användningsområde.',
-   'el' => 'Παρακαλούμε γράψτε το μοντέλο, την ποσότητα ή τη χρήση που χρειάζεστε.',
-   'sr' => 'Molimo navedite model, količinu ili namenu.',
-   'pl' => 'Prosimy podać model, ilość lub zastosowanie.',
-   'ro' => 'Vă rugăm să indicați modelul, cantitatea sau utilizarea.',
-   'zh' => '请写上需要的型号、数量或用途。',
+   'en' => 'Your message is too short. Please tell us what you need, e.g. the model, specifications and quantity.',
+   'es' => 'Su mensaje es demasiado corto. Indíquenos qué necesita, por ejemplo el modelo, las especificaciones y la cantidad.',
+   'pt' => 'Sua mensagem está muito curta. Diga-nos o que precisa, por exemplo o modelo, as especificações e a quantidade.',
+   'fr' => 'Votre message est trop court. Précisez votre besoin, par exemple le modèle, les caractéristiques et la quantité.',
+   'it' => 'Il messaggio è troppo breve. Ci indichi cosa le serve, ad esempio modello, caratteristiche e quantità.',
+   'de' => 'Ihre Nachricht ist zu kurz. Bitte nennen Sie Ihren Bedarf, z. B. Modell, technische Daten und Menge.',
+   'nl' => 'Uw bericht is te kort. Vertel ons wat u nodig heeft, bijvoorbeeld het model, de specificaties en het aantal.',
+   'ru' => 'Сообщение слишком короткое. Напишите, что вам нужно: например, модель, характеристики и количество.',
+   'ar' => 'رسالتك قصيرة جدًا. يرجى ذكر ما تحتاجه، مثل الطراز والمواصفات والكمية.',
+   'tr' => 'Mesajınız çok kısa. Lütfen neye ihtiyacınız olduğunu yazın; örneğin model, teknik özellikler ve adet.',
+   'sv' => 'Ditt meddelande är för kort. Berätta vad du behöver, till exempel modell, specifikationer och antal.',
+   'el' => 'Το μήνυμά σας είναι πολύ σύντομο. Γράψτε μας τι χρειάζεστε, π.χ. μοντέλο, προδιαγραφές και ποσότητα.',
+   'sr' => 'Vaša poruka je prekratka. Napišite šta vam je potrebno, npr. model, specifikacije i količinu.',
+   'pl' => 'Wiadomość jest za krótka. Napisz, czego potrzebujesz, np. model, parametry i ilość.',
+   'ro' => 'Mesajul este prea scurt. Spuneți-ne de ce aveți nevoie, de exemplu modelul, specificațiile și cantitatea.',
+   'zh' => '留言太短了，请写上您的需求，例如型号、规格和数量。',
   );
  }
 
@@ -423,7 +423,7 @@ final class XIFR_Conditional_Required {
     </div>
     <div class="xifr-card">
      <h2>留言质量检查（全站）</h2>
-     <p>打开后，本站所有询盘表单的留言都必须填写，并且挡住只写「1」「ok」「S」「price」这类什么都没说的留言。访客会看到用自己语言写的提示：请写上需要的型号、数量或用途。六个站用同一份代码，在这里各自开关。</p>
+     <p>打开后，本站所有询盘表单的留言都必须填写，并且挡住只写「1」「ok」「S」「price」这类什么都没说的留言。访客会看到用自己语言写的提示：留言太短了，请写上您的需求，例如型号、规格和数量。六个站用同一份代码，在这里各自开关。</p>
      <table class="form-table"><tbody>
       <tr><th>启用</th><td><label><input type="checkbox" name="quality_filter" value="1" <?php checked(!empty($options['quality_filter'])); ?>> 所有询盘表单检查留言</label></td></tr>
       <tr><th><label for="xifr-qmin">至少几个字母或数字</label></th><td><input id="xifr-qmin" type="number" min="1" max="50" name="quality_min" value="<?php echo esc_attr((int) $options['quality_min']); ?>"><p class="description">默认 3：挡住「1」「ok」「S」「G」，放过「6 ton」「HT-40」「2 units」。只有数字（如「111」「10」）也会被挡。</p></td></tr>
