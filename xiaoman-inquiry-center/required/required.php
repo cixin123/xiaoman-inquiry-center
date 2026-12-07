@@ -26,7 +26,85 @@ final class XIFR_Conditional_Required {
    'error_message' => 'Please tell us your required model, quantity or application.',
    'campaign_codes' => array(),
    'categories' => array(),
+   'quality_filter' => 0,
+   'quality_min' => 3,
+   'junk_words' => self::default_junk_words(),
   );
+ }
+
+ /** Whole-message replies that say nothing about the need (compared after removing digits and symbols, lowercase). */
+ static function default_junk_words() {
+  return array('ok','okay','hi','hello','hey','hallo','hola','ola','olá','oi','bonjour','salut','ciao','merhaba','привет','здравствуйте','مرحبا','你好',
+   'price','prices','price please','send price','precio','precios','preco','preço','precos','preços','prix','prezzo','prezzi','цена','fiyat','سعر','السعر','cena','报价','价格','询价',
+   'quote','quotation','cotizacion','cotización','cotizar','orcamento','orçamento','devis',
+   'info','information','more info','informacion','información','informação','details','detalles',
+   'yes','yes please','no','si','sí','thanks','thank you','gracias','obrigado','merci','grazie',
+   'test','testing','interested','interesado','interesada','need','want','buy','good','nice','fine','catalog','catalogue','catalogo','catálogo','lol','nose','no se','abc','asd','了解');
+ }
+
+ /** Localised prompt shown when the message is empty or says nothing; keyed by language prefix. */
+ static function quality_messages() {
+  return array(
+   'en' => 'Please tell us the model, quantity or application you need.',
+   'es' => 'Indíquenos el modelo, la cantidad o el uso que necesita.',
+   'pt' => 'Informe o modelo, a quantidade ou a aplicação de que precisa.',
+   'fr' => 'Merci d’indiquer le modèle, la quantité ou l’usage souhaité.',
+   'it' => 'Indichi il modello, la quantità o l’utilizzo di cui ha bisogno.',
+   'de' => 'Bitte nennen Sie Modell, Menge oder Einsatzzweck.',
+   'nl' => 'Vermeld het model, het aantal of de toepassing die u nodig heeft.',
+   'ru' => 'Укажите, пожалуйста, модель, количество или назначение техники.',
+   'ar' => 'يرجى كتابة الطراز أو الكمية أو الاستخدام المطلوب.',
+   'tr' => 'Lütfen ihtiyacınız olan modeli, adedi veya kullanım alanını yazın.',
+   'sv' => 'Ange modell, antal eller användningsområde.',
+   'el' => 'Παρακαλούμε γράψτε το μοντέλο, την ποσότητα ή τη χρήση που χρειάζεστε.',
+   'sr' => 'Molimo navedite model, količinu ili namenu.',
+   'pl' => 'Prosimy podać model, ilość lub zastosowanie.',
+   'ro' => 'Vă rugăm să indicați modelul, cantitatea sau utilizarea.',
+   'zh' => '请写上需要的型号、数量或用途。',
+  );
+ }
+
+ static function norm_words($value) {
+  $value = function_exists('mb_strtolower') ? mb_strtolower(trim((string) $value)) : strtolower(trim((string) $value));
+  $value = preg_replace('/[^\p{L}\s]+/u', ' ', $value);
+  return trim((string) preg_replace('/\s+/u', ' ', (string) $value));
+ }
+
+ /** '' when the message states something; otherwise a reason code. Same rule as conditional-required.js. */
+ static function quality_problem($message, $options = null) {
+  $options = is_array($options) ? $options : self::options();
+  $message = trim((string) $message);
+  if ($message === '') return 'empty';
+  $words = self::norm_words($message);
+  $junk = array_map(array(__CLASS__, 'norm_words'), (array) $options['junk_words']);
+  if ($words !== '' && (in_array($words, $junk, true) || preg_match('/^(o+k+a*y*|k+|h+i+|j+a+(j+a+)+|lo+l|x+d+)$/u', $words))) return 'junk';
+  $letters = (int) preg_match_all('/\p{L}/u', $message);
+  $digits = (int) preg_match_all('/\p{N}/u', $message);
+  $cjk = (int) preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $message);
+  if ($letters + $digits + $cjk < max(1, (int) $options['quality_min'])) return 'short';
+  if ($letters === 0) return 'digits';
+  $alnum = preg_replace('/[^\p{L}\p{N}]+/u', '', function_exists('mb_strtolower') ? mb_strtolower($message) : strtolower($message));
+  if (count(array_unique(preg_split('//u', (string) $alnum, -1, PREG_SPLIT_NO_EMPTY))) <= 1) return 'repeat';
+  return '';
+ }
+
+ /** Language of the page the form was sent from: TranslatePress URL slug in the referrer, else the site default. */
+ static function request_language() {
+  $trp = get_option('trp_settings', array());
+  $default = is_array($trp) ? (string) ($trp['default-language'] ?? '') : '';
+  $slugs = is_array($trp) && is_array($trp['url-slugs'] ?? null) ? $trp['url-slugs'] : array();
+  $path = (string) wp_parse_url(wp_unslash($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH);
+  $home = (string) wp_parse_url(home_url('/'), PHP_URL_PATH);
+  if ($home !== '/' && $home !== '' && strpos($path, rtrim($home, '/')) === 0) $path = substr($path, strlen(rtrim($home, '/')));
+  $first = strtolower((string) strtok(ltrim($path, '/'), '/'));
+  if ($first !== '') foreach ($slugs as $code => $slug) if ($code !== $default && strtolower((string) $slug) === $first) return (string) $code;
+  return $default !== '' ? $default : get_locale();
+ }
+
+ static function quality_message($language = null) {
+  $messages = self::quality_messages();
+  $key = strtolower(substr((string) ($language ?? self::request_language()), 0, 2));
+  return $messages[$key] ?? $messages['en'];
  }
 
  static function options() {
@@ -176,6 +254,7 @@ final class XIFR_Conditional_Required {
   $attributes[$key]['data-xifr-field'] = self::target_field_name(self::fields($element->settings ?? array()));
   $attributes[$key]['data-xifr-min-length'] = (string) max(1, (int) $options['min_length']);
   $attributes[$key]['data-xifr-campaign-codes'] = wp_json_encode(array_values((array) $options['campaign_codes']));
+  $attributes[$key]['data-xifr-quality'] = !empty($options['quality_filter']) ? '1' : '0';
   return $attributes;
  }
 
@@ -186,6 +265,10 @@ final class XIFR_Conditional_Required {
    'fieldName' => $options['field_name'],
    'minLength' => max(1, (int) $options['min_length']),
    'campaignCodes' => array_values(array_filter(array_map('strval', (array) $options['campaign_codes']))),
+   'quality' => !empty($options['quality_filter']),
+   'qualityMin' => max(1, (int) $options['quality_min']),
+   'junkWords' => array_values(array_unique(array_filter(array_map(array(__CLASS__, 'norm_words'), (array) $options['junk_words'])))),
+   'qualityMessages' => self::quality_messages(),
   ));
  }
 
@@ -236,10 +319,13 @@ final class XIFR_Conditional_Required {
   foreach (array('xifr_context', 'nifr_context') as $key) if (self::verify_token(self::request_value($submitted, $key))) { $required = true; break; }
   $required = $required || self::server_page_required($form,$submitted);
   if (!$required) foreach (self::campaigns($submitted) as $campaign) if (self::campaign_matches($campaign)) { $required = true; break; }
-  if (!$required) return $errors;
+  $quality = !empty($options['quality_filter']);
+  if (!$required && !$quality) return $errors;
   $field_name = self::target_field_name($fields);
   if ($field_name === '') return $errors;
   $message = trim(self::submitted_value($submitted, $fields[$field_name], $field_name));
+  if ($quality && self::quality_problem($message, $options) !== '') { $errors[] = self::quality_message(); return $errors; }
+  if (!$required) return $errors;
   $length = function_exists('mb_strlen') ? mb_strlen($message) : strlen($message);
   if ($length < max(1, (int) $options['min_length'])) $errors[] = self::text($options['error_message'], 500);
   return $errors;
@@ -297,6 +383,11 @@ final class XIFR_Conditional_Required {
    'error_message' => self::text($_POST['error_message'] ?? $defaults['error_message'], 500),
    'campaign_codes' => $codes,
    'categories' => $categories,
+   'quality_filter' => !empty($_POST['quality_filter']) ? 1 : 0,
+   'quality_min' => max(1, min(50, absint($_POST['quality_min'] ?? 3))),
+   'junk_words' => array_values(array_unique(array_filter(array_map(static function($word) {
+    return XIFR_Conditional_Required::text($word, 100);
+   }, preg_split('/[\r\n]+/', (string) wp_unslash($_POST['junk_words'] ?? '')))))),
   ), false);
   wp_cache_flush();
   do_action('litespeed_purge_all', 'Conditional form rules updated');
@@ -326,6 +417,15 @@ final class XIFR_Conditional_Required {
       <tr><th><label for="xifr-field">留言字段名</label></th><td><input id="xifr-field" class="regular-text" name="field_name" value="<?php echo esc_attr($options['field_name']); ?>"><p class="description">当前三个网站的原生留言字段统一为 Message；插件兼容旧字段 F9。</p></td></tr>
       <tr><th><label for="xifr-min">最少字符数</label></th><td><input id="xifr-min" type="number" min="1" max="5000" name="min_length" value="<?php echo esc_attr((int) $options['min_length']); ?>"></td></tr>
       <tr><th><label for="xifr-error">错误提示</label></th><td><input id="xifr-error" class="large-text" name="error_message" value="<?php echo esc_attr($options['error_message']); ?>"></td></tr>
+     </tbody></table>
+    </div>
+    <div class="xifr-card">
+     <h2>留言质量检查（全站）</h2>
+     <p>打开后，本站所有询盘表单的留言都必须填写，并且挡住只写「1」「ok」「S」「price」这类什么都没说的留言。访客会看到用自己语言写的提示：请写上需要的型号、数量或用途。六个站用同一份代码，在这里各自开关。</p>
+     <table class="form-table"><tbody>
+      <tr><th>启用</th><td><label><input type="checkbox" name="quality_filter" value="1" <?php checked(!empty($options['quality_filter'])); ?>> 所有询盘表单检查留言</label></td></tr>
+      <tr><th><label for="xifr-qmin">至少几个字母或数字</label></th><td><input id="xifr-qmin" type="number" min="1" max="50" name="quality_min" value="<?php echo esc_attr((int) $options['quality_min']); ?>"><p class="description">默认 3：挡住「1」「ok」「S」「G」，放过「6 ton」「HT-40」「2 units」。只有数字（如「111」「10」）也会被挡。</p></td></tr>
+      <tr><th><label for="xifr-junk">整条只写这些词时挡住</label></th><td><textarea id="xifr-junk" name="junk_words" rows="8" class="large-text code"><?php echo esc_textarea(implode("\n", (array) $options['junk_words'])); ?></textarea><p class="description">每行一个，不分大小写，比较时去掉数字和标点。只有整条留言就是这个词才挡，「price of 3 ton」不受影响。</p></td></tr>
      </tbody></table>
     </div>
     <div class="xifr-card">

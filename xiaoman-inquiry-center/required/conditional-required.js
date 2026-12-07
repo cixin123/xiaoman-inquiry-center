@@ -5,6 +5,39 @@
   var defaultMinLength = Math.max(1, parseInt(config.minLength || 1, 10));
   var defaultCampaignCodes = Array.isArray(config.campaignCodes) ? config.campaignCodes.map(function (v) { return String(v || '').trim().toLowerCase(); }).filter(Boolean) : [];
   var FORM = 'form.brxe-form[data-xifr-form="1"]';
+  var qualityMin = Math.max(1, parseInt(config.qualityMin || 3, 10));
+  var junkWords = Array.isArray(config.junkWords) ? config.junkWords.map(String) : [];
+  var qualityMessages = config.qualityMessages || {};
+  var JUNK_RE = /^(o+k+a*y*|k+|h+i+|j+a+(j+a+)+|lo+l|x+d+)$/u;
+
+  // Same rule as XIFR_Conditional_Required::quality_problem().
+  function normWords(value) { return String(value || '').trim().toLowerCase().replace(/[^\p{L}\s]+/gu, ' ').replace(/\s+/gu, ' ').trim(); }
+  function count(re, value) { var m = value.match(re); return m ? m.length : 0; }
+  function qualityProblem(message) {
+    message = String(message || '').trim();
+    if (!message) return 'empty';
+    var words = normWords(message);
+    if (words && (junkWords.indexOf(words) !== -1 || JUNK_RE.test(words))) return 'junk';
+    var letters = count(/\p{L}/gu, message), digits = count(/\p{N}/gu, message);
+    var cjk = count(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, message);
+    if (letters + digits + cjk < qualityMin) return 'short';
+    if (!letters) return 'digits';
+    var chars = message.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    var seen = {}; Array.from(chars).forEach(function (c) { seen[c] = 1; });
+    if (Object.keys(seen).length <= 1) return 'repeat';
+    return '';
+  }
+  function qualityMessage() {
+    var lang = String(document.documentElement.lang || 'en').slice(0, 2).toLowerCase();
+    return qualityMessages[lang] || qualityMessages.en || 'Please tell us the model, quantity or application you need.';
+  }
+  function checkQuality(form, target) {
+    if (form.getAttribute('data-xifr-quality') !== '1' || !target.setCustomValidity) return true;
+    var problem = qualityProblem(target.value);
+    target.setCustomValidity(problem && problem !== 'empty' ? qualityMessage() : '');
+    if (problem === 'empty' && target.validity && target.validity.valueMissing === false) target.setCustomValidity(qualityMessage());
+    return !problem;
+  }
 
   function clean(value) { return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) : ''; }
   function formConfig(form) {
@@ -55,7 +88,7 @@
     var target = field(form, settings.fieldName); if (!target) return;
     if(!target.hasAttribute('data-xi-required-saved')){target.setAttribute('data-xi-required-saved','1');if(target.required)target.setAttribute('data-xi-original-required','1');if(target.hasAttribute('minlength'))target.setAttribute('data-xi-original-minlength',target.getAttribute('minlength'));}var values = campaigns(form);
     var isCampaign = function (value) { return matches(value, settings.campaignCodes); };
-    var required = target.hasAttribute('data-xi-original-required') || form.getAttribute('data-xifr-page-required') === 'true' || values.some(isCampaign);
+    var required = target.hasAttribute('data-xi-original-required') || form.getAttribute('data-xifr-quality') === '1' || form.getAttribute('data-xifr-page-required') === 'true' || values.some(isCampaign);
     var base = target.getAttribute('data-xifr-placeholder');
     if (base === null) { base = String(target.placeholder || '').replace(/\s*\*\s*$/, ''); target.setAttribute('data-xifr-placeholder', base); }
     if(target.required!==required)target.required=required;
@@ -63,6 +96,7 @@
     var original=target.getAttribute('data-xi-original-minlength');var min=required?String(Math.max(settings.minLength,parseInt(original||'0',10))):original;
     if(min!==null){if(target.getAttribute('minlength')!==min)target.setAttribute('minlength',min);}else if(target.hasAttribute('minlength'))target.removeAttribute('minlength');
     var placeholder=required ? (base ? base + ' *' : '*') : base;if(target.placeholder!==placeholder)target.placeholder=placeholder;
+    checkQuality(form, target);
     hidden(form, 'xifr_context', form.getAttribute('data-xifr-token') || '');
     hidden(form, 'xifr_campaign', values.find(isCampaign) || values[0] || '');
   }
@@ -76,7 +110,16 @@
   }
   document.addEventListener('focusin', function (event) { var form = event.target.closest && event.target.closest(FORM); if (form) apply(form); }, true);
   document.addEventListener('change', function (event) { var form = event.target.closest && event.target.closest(FORM); if (form) apply(form); }, true);
-  document.addEventListener('submit', function (event) { if (event.target.matches && event.target.matches(FORM)) apply(event.target); }, true);
+  document.addEventListener('input', function (event) {
+    var form = event.target.closest && event.target.closest(FORM); if (!form) return;
+    if (event.target.name === formConfig(form).fieldName) checkQuality(form, event.target);
+  }, true);
+  document.addEventListener('submit', function (event) {
+    if (!(event.target.matches && event.target.matches(FORM))) return;
+    var form = event.target; apply(form);
+    var target = field(form, formConfig(form).fieldName);
+    if (target && !checkQuality(form, target)) { event.preventDefault(); event.stopImmediatePropagation(); if (target.reportValidity) target.reportValidity(); }
+  }, true);
   document.addEventListener('bricks/popup/open', scan);
   window.addEventListener('pageshow', scan);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
