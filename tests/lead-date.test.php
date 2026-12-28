@@ -40,12 +40,12 @@ function set_transient(...$args) { throw new RuntimeException('Token writes are 
 
 final class XI_Config {
     static function get(): array {
-        return array(
+        return ($GLOBALS['fixture_config_extra'] ?? array()) + array(
             'origin_id' => '42', 'origin_name' => 'FIXTURE-',
             'products' => array('fixture-product' => 'Fixture product'),
             'product_lead_names' => array('fixture-product' => 'PRODUCT-'),
             'product_field' => '', 'level_field' => '', 'level_value' => ''
-        ) + ($GLOBALS['fixture_config_extra'] ?? array());
+        );
     }
     static function credential(...$args) { throw new RuntimeException('Credentials are forbidden.'); }
 }
@@ -180,6 +180,36 @@ check(!is_wp_error($retPayload) && $retPayload['name'] === '261105FIXTURE-PRODUC
 check(!is_wp_error($retPayload) && strpos($retPayload['remark'], "来源备注：之前点过广告：系列 CAMPAIGN，8 分钟前") !== false, 'ad_return_note_in_remark');
 $plain = XI_Xiaoman_Queue_V1::payload(submission('2026-11-05 06:50:46'), strtotime('2026-11-05 06:50:46 UTC'));
 check(!is_wp_error($plain) && strpos($plain['remark'], '来源备注') === false, 'no_note_without_ad_return');
+// Exercise the real outgoing payload without sending anything. The configured other
+// option applies to the CRM field only, never to the title or the original remark.
+$mapped = array('fixture-product' => 'Fixture product', 'other' => 'Site fallback');
+$productCases = array(
+    // case, F1 (null means absent), mapping, configured field, expected option, title word
+    array('mapped', 'Fixture-Product', $mapped, '1234', 'Fixture product', 'PRODUCT-'),
+    array('unknown', 'Unlisted model', $mapped, '1234', 'Site fallback', '其他'),
+    array('empty', '', $mapped, '1234', 'Site fallback', '其他'),
+    array('missing_input', null, $mapped, '1234', 'Site fallback', '其他'),
+    array('no_other', 'Unlisted model', array(), '1234', '其他', '其他'),
+    array('blank_other', 'Unlisted model', array('other' => '  '), '1234', '其他', '其他'),
+    array('blank_mapping', 'fixture-product', array('fixture-product' => '', 'other' => 'Site fallback'), '1234', 'Site fallback', 'PRODUCT-'),
+    array('no_field', 'Unlisted model', $mapped, '', null, '其他'),
+);
+foreach ($productCases as [$label, $raw, $products, $field, $option, $title]) {
+    $GLOBALS['fixture_config_extra'] = array('products' => $products, 'product_field' => $field);
+    $row = submission('2026-11-05 06:50:46');
+    if ($raw === null) unset($row['fields'][0]);
+    else $row['fields'][0]['value'] = $raw;
+    $payload = XI_Xiaoman_Queue_V1::payload($row, strtotime('2026-11-05 06:50:46 UTC'));
+    $fieldOk = $option === null
+        ? !array_key_exists('', $payload) && !array_key_exists('1234', $payload)
+        : ($payload[$field] ?? null) === array($option);
+    check($fieldOk, 'product_option_' . $label);
+    check($payload['name'] === '261105FIXTURE-' . $title . 'CAMPAIGN', 'product_title_' . $label);
+    check($raw === null || $raw === ''
+        ? !str_contains($payload['remark'], '需求产品：')
+        : str_contains($payload['remark'], '需求产品：' . $raw), 'product_remark_' . $label);
+}
+$GLOBALS['fixture_config_extra'] = array();
 check($GLOBALS['fixture_http_attempts'] === 0, 'no_http_or_crm_attempt');
 
 $failed = count(array_filter($checks, fn($row) => !$row['passed']));

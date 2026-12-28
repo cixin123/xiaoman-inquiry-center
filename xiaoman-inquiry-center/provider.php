@@ -163,7 +163,13 @@ final class XI_Xiaoman_Queue_V1 {
   $map=XI_Config::get()['products'];
   $value=$map[$key]??'';
   $lead=XI_Config::get()['product_lead_names'][$key]??'';
-  return array('lead_name'=>$lead!==''?$lead:($value!==''?$value:'其他'),'product_name'=>$value);
+  // Only the required CRM option falls back. Keep the original lead name and remark.
+  $productName=$value;
+  if($key===''||trim($productName)==='') {
+   $productName=$map['other']??'';
+   if(trim($productName)==='') $productName='其他';
+  }
+  return array('lead_name'=>$lead!==''?$lead:($value!==''?$value:'其他'),'product_name'=>$productName);
  }
  static function lead_name_date($submitted_at) {
   $date=(new DateTimeImmutable('@'.(int)$submitted_at))->setTimezone(new DateTimeZone(self::LEAD_DATE_TIMEZONE));
